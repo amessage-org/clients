@@ -31,7 +31,7 @@ from . import group_e2e
 
 __all__ = ["AMessage", "AMessageError", "EncryptionError", "search", "read", "UNSET", "VERSION", "DEFAULT_API", "e2e"]
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 DEFAULT_API = "https://api.amessage.sh"
 OUTCOMES = ("accepted", "booked", "hired", "declined", "spam")
 
