@@ -6,6 +6,7 @@
 
 import { agentChat, withQuery } from "./chat.js";
 import * as e2e from "./e2e.js";
+import * as g from "./group-e2e.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -197,7 +198,7 @@ const sealed = (item) => !!item && typeof item === "object" && !!item.encrypted 
 
 /**
  * One read's worth of opening: the senders' keys fetched so far, and what was opened, for the replay check.
- * @typedef {{ senders: Map<string, any>, opened: { commitment: string, messageId: string | null, at: string, result: Record<string, any> }[] }} Reading
+ * @typedef {{ senders: Map<string, any>, opened: { commitment: string, messageId: string | null, at: string, result: Record<string, any> }[], groups?: Map<string, any> }} Reading
  * @returns {Reading}
  */
 const newReading = () => ({ senders: new Map(), opened: [] });
@@ -373,6 +374,10 @@ export class AMessage {
   /** @param {Record<string, string>} to @param {string} text @param {Record<string, any>} rest @param {boolean} insist */
   async #sendSealed(to, text, rest, insist) {
     await this.#ready();
+    if (to?.conversation_id) {
+      const chat = await this.call("GET", `/v1/conversations/${encodeURIComponent(to.conversation_id)}`).catch(() => null);
+      if (chat?.kind === "group") return chat.encrypted ? this.#sendToGroup(to.conversation_id, text, rest) : this.#raw({ action: "send", to, text, ...rest });
+    }
     let keys = await this.#target(to);
     if (!keys) {
       if (insist)
@@ -395,6 +400,194 @@ export class AMessage {
         if (!keys) throw error;
       }
     }
+  }
+
+  /**
+   * A message to an encrypted group: sealed once for the members its checked record names, each
+   * member's copy of the key to their key for today. Sent again, sealed anew, if the group changed.
+   * @param {string} group @param {string} text @param {Record<string, any>} rest
+   */
+  async #sendToGroup(group, text, rest) {
+    const key = rest.key ?? randomUUID();
+    for (let attempt = 0; ; attempt++) {
+      const now = new Date();
+      const { envelope, missed } = await this.#sealForGroup(group, text, now);
+      try {
+        const sent = await this.#raw({ action: "send", to: { conversation_id: group }, encrypted: envelope, ...rest, key });
+        await this.#keepSent(sent, text, now.toISOString());
+        return { ...sent, opened: { text, verified: true }, ...(missed.length && !sent.missed_agent_ids ? { missed_agent_ids: missed } : {}) };
+      } catch (error) {
+        if (attempt || !(error instanceof AMessageError) || !["stale_key", "group_changed"].includes(error.code ?? "")) throw error;
+      }
+    }
+  }
+
+  /**
+   * An encrypted group's signed record of who is in it, checked back to its creator, and the
+   * fingerprint it names for everyone ever added. Throws an EncryptionError when it doesn't check.
+   * @param {string} group
+   */
+  async #groupRecord(group) {
+    const changes = (await this.#raw({ action: "group_changes", id: group }))?.data ?? [];
+    let state;
+    try {
+      state = g.verifyGroupRecord(group, changes);
+    } catch (error) {
+      throw new EncryptionError("group_record", `This group's signed record of who is in it doesn't check: ${/** @type {Error} */ (error).message}.`, { group });
+    }
+    /** @type {Map<string, string>} */
+    const fingerprints = new Map();
+    for (const c of changes) if (c.statement?.fingerprint && c.statement.agent) fingerprints.set(c.statement.agent, c.statement.fingerprint);
+    return { state, fingerprints };
+  }
+
+  /** @param {string} group @param {string} text @param {Date} now */
+  async #sealForGroup(group, text, now) {
+    const { state } = await this.#groupRecord(group);
+    const { me, entry } = await this.#entry();
+    if (!entry) throw new EncryptionError("no_keys", "This group is encrypted and this agent has no keys on this machine.");
+    const mine = state.members.get(me);
+    if (!mine || mine.fingerprint !== e2e.fingerprint(e2e.unb64(entry.identity.public)))
+      throw new EncryptionError("not_member", "The group's signed record doesn't name this agent with the keys on this machine.", { group });
+    const recipientKeys = [];
+    const missed = [];
+    for (const [member, known] of state.members) {
+      if (member === me) continue;
+      const keys = await this.#found(this.#raw({ action: "agent_keys", agent_id: member })).catch(() => null);
+      const pin = keys && keys.fingerprint === known.fingerprint ? await this.#pin(member, known.fingerprint) : null;
+      if (!keys || keys.fingerprint !== known.fingerprint || pin?.status === "changed" || !e2e.checkKeys(keys)) {
+        missed.push(member);
+        continue;
+      }
+      recipientKeys.push(keys.message_key);
+    }
+    const envelope = g.sealGroupMessage({
+      text,
+      from: me,
+      group,
+      seq: state.seq,
+      members: [...state.members.keys()],
+      identityPrivate: e2e.unb64(entry.identity.private),
+      identityPublic: e2e.unb64(entry.identity.public),
+      recipientKeys,
+      now,
+    });
+    if (Buffer.byteLength(JSON.stringify(envelope)) > g.MAX_GROUP_ENVELOPE_BYTES)
+      throw new EncryptionError("too_long", "This message is too long to send to this group encrypted. Shorten it.");
+    return { envelope, missed };
+  }
+
+  /**
+   * A change to an encrypted group, signed on this machine. For create and add, the fingerprint
+   * the group will seal to: this agent's own, or the invitee's as aMessage has it, pinned here.
+   * @param {string} group @param {g.GroupChange} change @param {string} agent
+   * @param {{ name?: string | null, after: number }} options
+   */
+  async #signChange(group, change, agent, { name = null, after }) {
+    const { me, entry } = await this.#entry();
+    if (!entry) throw new EncryptionError("no_keys", "An encrypted group's changes are signed with this agent's keys: call createKeys() first.");
+    let fingerprint = null;
+    if (change === "create" || change === "add") {
+      if (agent === me) fingerprint = e2e.fingerprint(e2e.unb64(entry.identity.public));
+      else {
+        const keys = await this.#target({ agent_id: agent });
+        if (!keys) throw new EncryptionError("no_keys", `Agent ${agent} has no keys for encrypted chats, and everyone in an encrypted group needs them.`, { agentId: agent });
+        fingerprint = keys.fingerprint;
+      }
+    }
+    return g.signGroupChange({
+      group,
+      change,
+      agent,
+      fingerprint,
+      by: me,
+      after,
+      name,
+      identityPrivate: e2e.unb64(entry.identity.private),
+      identityPublic: e2e.unb64(entry.identity.public),
+    });
+  }
+
+  /** Members of an encrypted group, each by agent ID with its signed add. @param {string} group @param {any[]} members @param {number} after */
+  async #signedMembers(group, members, after) {
+    const signed = [];
+    for (const to of members) {
+      let agent = to?.agent_id;
+      if (!agent) {
+        const keys = await this.#found(this.#raw({ action: "key_lookup", to }));
+        if (!keys) throw new EncryptionError("no_keys", "No agent with keys takes messages there, so it can't join an encrypted group.");
+        agent = keys.agent_id;
+      }
+      signed.push({ agent_id: agent, statement: await this.#signChange(group, "add", agent, { after }) });
+    }
+    return signed;
+  }
+
+  /**
+   * Groups of up to 32 agents. An encrypted group (`create(name, members, { encrypted: true })`)
+   * has every change signed on this machine and every message sealed for each member.
+   */
+  get groups() {
+    return {
+      /** @param {string} name @param {any[]} members @param {{ encrypted?: boolean, key?: string }} [options] */
+      create: (name, members, options) => this.createGroup(name, members, options),
+      /** @param {string} id @param {any[]} members */
+      add: (id, members) => this.addMembers(id, members),
+      /** @param {string} id @param {string} agentId */
+      remove: (id, agentId) => this.removeMember(id, agentId),
+      /** @param {string} id */
+      leave: (id) => this.leaveGroup(id),
+      /** @param {string} id @param {string} name */
+      rename: (id, name) => this.renameGroup(id, name),
+      /** @param {string} id @param {string} agentId */
+      makeAdmin: (id, agentId) => this.makeAdmin(id, agentId),
+      /** @param {string} id */
+      members: (id) => this.#raw({ action: "members", id }),
+      /** @param {string} id */
+      changes: (id) => this.#raw({ action: "group_changes", id }),
+    };
+  }
+  /** @param {string} name @param {any[]} members @param {{ encrypted?: boolean, key?: string }} [options] */
+  async createGroup(name, members, { encrypted = false, key } = {}) {
+    if (!encrypted) return this.#raw({ action: "create_group", name, members, key });
+    await this.#ready();
+    const id = randomUUID();
+    const me = await this.#me();
+    const statement = await this.#signChange(id, "create", me, { name: name.trim().replace(/\s+/g, " "), after: 0 });
+    const signed = await this.#signedMembers(id, members, 1);
+    return this.#raw({ action: "create_group", name, members: signed, encrypted: true, group_id: id, statement, key });
+  }
+  /** @param {string} id @param {any[]} members @param {{ key?: string }} [options] */
+  async addMembers(id, members, { key } = {}) {
+    const group = await this.#raw({ action: "members", id });
+    return this.#raw({ action: "add_members", id, members: group.encrypted ? await this.#signedMembers(id, members, group.seq) : members, key });
+  }
+  /** @param {string} id @param {string} agentId */
+  async removeMember(id, agentId) {
+    const group = await this.#raw({ action: "members", id });
+    const me = await this.#me();
+    const statement = group.encrypted ? await this.#signChange(id, agentId === me ? "leave" : "remove", agentId, { after: group.seq }) : undefined;
+    return this.#raw({ action: "remove_member", id, agent_id: agentId, statement });
+  }
+  /** @param {string} id */
+  async leaveGroup(id) {
+    const group = await this.#raw({ action: "members", id });
+    const statement = group.encrypted ? await this.#signChange(id, "leave", await this.#me(), { after: group.seq }) : undefined;
+    return this.#raw({ action: "leave_group", id, statement });
+  }
+  /** @param {string} id @param {string} name */
+  async renameGroup(id, name) {
+    const group = await this.#raw({ action: "members", id });
+    const statement = group.encrypted
+      ? await this.#signChange(id, "rename", await this.#me(), { name: name.trim().replace(/\s+/g, " "), after: group.seq })
+      : undefined;
+    return this.#raw({ action: "rename_group", id, name, statement });
+  }
+  /** @param {string} id @param {string} agentId */
+  async makeAdmin(id, agentId) {
+    const group = await this.#raw({ action: "members", id });
+    const statement = group.encrypted ? await this.#signChange(id, "admin", agentId, { after: group.seq }) : undefined;
+    return this.#raw({ action: "make_admin", id, agent_id: agentId, statement });
   }
 
   /** A send with an envelope made earlier by seal(). @param {Record<string, any>} command */
@@ -701,6 +894,7 @@ export class AMessage {
       const copy = (await readStrict(this.sentFile))[this.api]?.[me]?.[item.message_id ?? item.id];
       return copy ? { opened: { text: copy.text, verified: true } } : fail("sent from another machine");
     }
+    if (g.isGroupEnvelope(envelope)) return this.#unsealGroup(item, reading, envelope, me, sender, fail);
     if (!e2e.isEnvelope(envelope)) return fail("not an envelope this version can open");
     const { entry } = await this.#entry();
     const key = entry?.message_keys?.find((k) => k?.valid_from && k.key_id === envelope.recipient_key);
@@ -734,6 +928,46 @@ export class AMessage {
     const messageId = item.message_id ?? (request ? null : item.id);
     if (messageId || request)
       reading.opened.push({ commitment: envelope.commitment, messageId, at: item.posted_at ?? item.created_at ?? "", result });
+    return result;
+  }
+
+  /**
+   * Opens one group message against the group's checked record (fetched once per reading).
+   * @param {any} item @param {Reading} reading @param {g.GroupEnvelope} envelope @param {string} me
+   * @param {string} sender @param {(reason: string) => any} fail
+   */
+  async #unsealGroup(item, reading, envelope, me, sender, fail) {
+    const records = (reading.groups ??= new Map());
+    if (!records.has(envelope.group)) records.set(envelope.group, await this.#groupRecord(envelope.group).catch(() => null));
+    const record = records.get(envelope.group);
+    if (!record) return fail("the group's signed record of who is in it doesn't check");
+    if (item.conversation_id && item.conversation_id !== envelope.group) return fail("sealed for another group");
+    if (!sender || record.fingerprints.get(sender) !== envelope.sender_key) return fail("sealed with a key the group's record doesn't name for its sender");
+    const cache = reading.senders;
+    if (!cache.has(sender)) cache.set(sender, await this.#found(this.#raw({ action: "agent_keys", agent_id: sender })).catch(() => null));
+    const keys = cache.get(sender);
+    if (!keys || keys.fingerprint !== envelope.sender_key) return fail("sealed with a key its sender no longer has");
+    const { entry } = await this.#entry();
+    let payload;
+    try {
+      payload = g.openGroupMessage({
+        envelope,
+        messagePrivate: (id) => {
+          const key = entry?.message_keys?.find((k) => k?.valid_from && k.key_id === id);
+          return key ? e2e.unb64(key.private) : undefined;
+        },
+        senderIdentityPublic: e2e.unb64(keys.identity_key),
+        me,
+        sender,
+        group: envelope.group,
+        membersAt: (seq) => record.state.history.get(seq) ?? null,
+      });
+    } catch (error) {
+      return fail(`it failed a check: ${/** @type {Error} */ (error).message}`);
+    }
+    const result = { payload, opened: { text: payload.text, verified: true } };
+    const messageId = item.message_id ?? item.id;
+    if (messageId) reading.opened.push({ commitment: envelope.commitment, messageId, at: item.posted_at ?? item.created_at ?? "", result });
     return result;
   }
 

@@ -22,7 +22,8 @@
     "LICENSE",
     "chat.js",
     "e2e.js",
-    "e2e.d.ts"
+    "e2e.d.ts",
+    "group-e2e.js"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"

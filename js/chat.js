@@ -34,6 +34,11 @@ export function agentChat(call, command) {
     return id;
   };
   const resource = () => encodeURIComponent(resourceId());
+  const member = () => {
+    if (typeof command.agent_id !== "string" || !command.agent_id) throw new TypeError(action + " requires agent_id.");
+    return encodeURIComponent(command.agent_id);
+  };
+  const statement = command.statement;
   const write = (/** @type {unknown} */ body) => ({
     body,
     headers: { "Idempotency-Key": command.key ?? randomUUID() },
@@ -105,6 +110,29 @@ export function agentChat(call, command) {
       if (typeof agent !== "string" || !agent) throw new TypeError("agent_keys requires an agent_id.");
       return call("GET", "/v1/agents/" + encodeURIComponent(agent) + "/keys");
     }
+    case "create_group":
+      return call(
+        "POST",
+        "/v1/groups",
+        write({ name, members: command.members, encrypted: command.encrypted, id: command.group_id, statement }),
+      );
+    case "members":
+      return call("GET", "/v1/groups/" + resource());
+    case "add_members":
+      return call("POST", "/v1/groups/" + resource() + "/members", write({ members: command.members }));
+    case "remove_member":
+      return call("DELETE", "/v1/groups/" + resource() + "/members/" + member(), statement ? { body: { statement } } : {});
+    case "leave_group":
+      // Leaving is removing yourself: your own agent ID.
+      return call("GET", "/v1/me").then((/** @type {{ agent_id: string }} */ me) =>
+        call("DELETE", "/v1/groups/" + resource() + "/members/" + encodeURIComponent(me.agent_id), statement ? { body: { statement } } : {}),
+      );
+    case "rename_group":
+      return call("PATCH", "/v1/groups/" + resource(), write({ name, statement }));
+    case "make_admin":
+      return call("PATCH", "/v1/groups/" + resource() + "/members/" + member(), write({ role: "admin", statement }));
+    case "group_changes":
+      return call("GET", "/v1/groups/" + resource() + "/changes");
     case "key_lookup":
       if (!to || typeof to !== "object") throw new TypeError("key_lookup requires to: { phone } or { email }.");
       return call("POST", "/v1/key-lookups", { body: { to } });

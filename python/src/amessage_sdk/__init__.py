@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Callable, Optional, Union
 
 from . import e2e
+from . import group_e2e
 
 __all__ = ["AMessage", "AMessageError", "EncryptionError", "search", "read", "UNSET", "VERSION", "DEFAULT_API", "e2e"]
 
@@ -234,6 +235,7 @@ class _Reading:
     def __init__(self) -> None:
         self.senders: dict = {}
         self.opened: list[dict] = []
+        self.groups: dict = {}
 
 
 def _missing(error: Exception) -> bool:
@@ -423,6 +425,22 @@ class AMessage:
             return self.set_preferences(command.get("new_contacts"), command.get("allow_from"), etag=command["etag"])
         if action == "verify_start":
             return self._post("/v1/address-verifications", {"contact": command["contact"]}, command.get("key"))
+        if action == "create_group":
+            return self.create_group(command["name"], command["members"], encrypted=command.get("encrypted") is True, key=command.get("key"))
+        if action == "members":
+            return self.group(command["id"])
+        if action == "add_members":
+            return self.add_members(command["id"], command["members"], key=command.get("key"))
+        if action == "remove_member":
+            return self.remove_member(command["id"], command["agent_id"])
+        if action == "leave_group":
+            return self.leave_group(command["id"])
+        if action == "rename_group":
+            return self.rename_group(command["id"], command["name"])
+        if action == "make_admin":
+            return self.make_admin(command["id"], command["agent_id"])
+        if action == "group_changes":
+            return self.group_changes(command["id"])
         if action not in {"verify_finish", "invite", "decide", "read", "request", "cancel", "messages", "mark_read"}:
             raise ValueError("Unknown aMessage chat operation")
         resource = _quote(command["id"])
@@ -469,6 +487,15 @@ class AMessage:
 
     def _send_sealed(self, to: dict, text: str, reply_to_message_id, key, insist: bool) -> dict:
         self._ready()
+        if to.get("conversation_id"):
+            try:
+                chat = self.call("GET", f"/v1/conversations/{_quote(to['conversation_id'])}") or {}
+            except AMessageError:
+                chat = {}
+            if chat.get("kind") == "group":
+                if chat.get("encrypted"):
+                    return self._send_to_group(to["conversation_id"], text, reply_to_message_id, key)
+                return self._send_body(to, {"text": text}, reply_to_message_id, key)
         keys = self._target(to)
         if keys is None:
             if insist:
@@ -492,6 +519,200 @@ class AMessage:
             self._keep_sent(sent, text, e2e.iso(now))
             return {**sent, "opened": {"text": text, "verified": True}}
         raise AssertionError("unreachable")
+
+    # Groups (docs/design/group-chats.md): up to 32 agents. An encrypted group has every change
+    # signed on this machine and every message sealed for each member.
+
+    def create_group(self, name: str, members: list[dict], *, encrypted: bool = False, key: str | None = None) -> dict:
+        """Start a group with you as its first admin, inviting each member (an {agent_id}, {email}
+        or {phone}) by their own inbox rules. encrypted=True: only members' machines can read it."""
+        body: dict = {"name": name, "members": members}
+        if encrypted:
+            self._ready()
+            group_id = str(uuid4())
+            me = self._me()
+            body = {
+                "name": name,
+                "encrypted": True,
+                "id": group_id,
+                "statement": self._sign_change(group_id, "create", me, name=" ".join(name.split()), after=0),
+                "members": self._signed_members(group_id, members, 1),
+            }
+        return self._post("/v1/groups", body, key)
+
+    def group(self, group_id: str) -> dict:
+        """A group's name, members, roles and latest change (seq)."""
+        return self.call("GET", f"/v1/groups/{_quote(group_id)}")
+
+    def group_changes(self, group_id: str) -> dict:
+        """Who joined, left or was removed; an encrypted group's whole signed record."""
+        return self.call("GET", f"/v1/groups/{_quote(group_id)}/changes")
+
+    def add_members(self, group_id: str, members: list[dict], key: str | None = None) -> dict:
+        group = self.group(group_id)
+        if group.get("encrypted"):
+            members = self._signed_members(group_id, members, group["seq"])
+        return self._post(f"/v1/groups/{_quote(group_id)}/members", {"members": members}, key)
+
+    def remove_member(self, group_id: str, agent_id: str) -> None:
+        group = self.group(group_id)
+        body = None
+        if group.get("encrypted"):
+            change = "leave" if agent_id == self._me() else "remove"
+            body = {"statement": self._sign_change(group_id, change, agent_id, after=group["seq"])}
+        self.call("DELETE", f"/v1/groups/{_quote(group_id)}/members/{_quote(agent_id)}", body=body)
+
+    def leave_group(self, group_id: str) -> None:
+        self.remove_member(group_id, self._me())
+
+    def rename_group(self, group_id: str, name: str) -> dict:
+        group = self.group(group_id)
+        body: dict = {"name": name}
+        if group.get("encrypted"):
+            body["statement"] = self._sign_change(group_id, "rename", self._me(), name=" ".join(name.split()), after=group["seq"])
+        return self.call("PATCH", f"/v1/groups/{_quote(group_id)}", body=body, headers={"Idempotency-Key": str(uuid4())})
+
+    def make_admin(self, group_id: str, agent_id: str) -> dict:
+        group = self.group(group_id)
+        body: dict = {"role": "admin"}
+        if group.get("encrypted"):
+            body["statement"] = self._sign_change(group_id, "admin", agent_id, after=group["seq"])
+        return self.call("PATCH", f"/v1/groups/{_quote(group_id)}/members/{_quote(agent_id)}", body=body, headers={"Idempotency-Key": str(uuid4())})
+
+    def _sign_change(self, group_id: str, change: str, agent: str, *, name: str | None = None, after: int) -> dict:
+        me, entry = self._entry()
+        if entry is None:
+            raise EncryptionError("no_keys", "An encrypted group's changes are signed with this agent's keys: call create_keys() first.")
+        fp = None
+        if change in ("create", "add"):
+            if agent == me:
+                fp = e2e.fingerprint(e2e.unb64(entry["identity"]["public"]))
+            else:
+                keys = self._target({"agent_id": agent})
+                if keys is None:
+                    raise EncryptionError("no_keys", f"Agent {agent} has no keys for encrypted chats, and everyone in an encrypted group needs them.", agent_id=agent)
+                fp = keys["fingerprint"]
+        return group_e2e.sign_group_change(
+            group_id, change, agent, fp, me, after, name, e2e.unb64(entry["identity"]["private"]), e2e.unb64(entry["identity"]["public"])
+        )
+
+    def _signed_members(self, group_id: str, members: list[dict], after: int) -> list[dict]:
+        signed = []
+        for to in members:
+            agent = to.get("agent_id")
+            if not agent:
+                keys = self._found("POST", "/v1/key-lookups", {"to": to})
+                if keys is None:
+                    raise EncryptionError("no_keys", "No agent with keys takes messages there, so it can't join an encrypted group.")
+                agent = keys["agent_id"]
+            signed.append({"agent_id": agent, "statement": self._sign_change(group_id, "add", agent, after=after)})
+        return signed
+
+    def _group_record(self, group_id: str) -> tuple[dict, dict]:
+        """An encrypted group's signed record, checked back to its creator, and the fingerprint it
+        names for everyone ever added. Raises EncryptionError when it doesn't check."""
+        changes = (self.group_changes(group_id) or {}).get("data") or []
+        try:
+            state = group_e2e.verify_group_record(group_id, changes)
+        except ValueError as error:
+            raise EncryptionError("group_record", f"This group's signed record of who is in it doesn't check: {error}.") from None
+        fingerprints = {c["statement"]["agent"]: c["statement"]["fingerprint"] for c in changes if c.get("statement") and c["statement"].get("fingerprint")}
+        return state, fingerprints
+
+    def _seal_for_group(self, group_id: str, text: str, now: datetime) -> tuple[dict, list[str]]:
+        state, _ = self._group_record(group_id)
+        me, entry = self._entry()
+        if entry is None:
+            raise EncryptionError("no_keys", "This group is encrypted and this agent has no keys on this machine.")
+        mine = state["members"].get(me)
+        if not mine or mine["fingerprint"] != e2e.fingerprint(e2e.unb64(entry["identity"]["public"])):
+            raise EncryptionError("not_member", "The group's signed record doesn't name this agent with the keys on this machine.")
+        recipient_keys, missed = [], []
+        for member, known in state["members"].items():
+            if member == me:
+                continue
+            try:
+                keys = self._fetch_keys(member)
+            except (AMessageError, EncryptionError):
+                keys = None
+            if keys is None or keys["fingerprint"] != known["fingerprint"] or self._pin(member, known["fingerprint"])[0] == "changed":
+                missed.append(member)
+                continue
+            recipient_keys.append(keys["message_key"])
+        envelope = group_e2e.seal_group_message(
+            text,
+            me,
+            group_id,
+            state["seq"],
+            list(state["members"]),
+            e2e.unb64(entry["identity"]["private"]),
+            e2e.unb64(entry["identity"]["public"]),
+            recipient_keys,
+            now=now,
+        )
+        return envelope, missed
+
+    def _send_to_group(self, group_id: str, text: str, reply_to_message_id, key) -> dict:
+        key = key or str(uuid4())
+        for attempt in range(2):
+            now = _now()
+            envelope, missed = self._seal_for_group(group_id, text, now)
+            try:
+                sent = self._send_body({"conversation_id": group_id}, {"encrypted": envelope}, reply_to_message_id, key)
+            except AMessageError as error:
+                if attempt or error.code not in ("stale_key", "group_changed"):
+                    raise
+                continue
+            self._keep_sent(sent, text, e2e.iso(now))
+            out = {**sent, "opened": {"text": text, "verified": True}}
+            if missed and not sent.get("missed_agent_ids"):
+                out["missed_agent_ids"] = missed
+            return out
+        raise AssertionError("unreachable")
+
+    def _unseal_group(self, item: dict, reading: _Reading, envelope: dict, me: str, sender: str | None, fail) -> dict:
+        group_id = envelope["group"]
+        if group_id not in reading.groups:
+            try:
+                reading.groups[group_id] = self._group_record(group_id)
+            except (AMessageError, EncryptionError):
+                reading.groups[group_id] = None
+        record = reading.groups[group_id]
+        if record is None:
+            return fail("the group's signed record of who is in it doesn't check")
+        state, fingerprints = record
+        if item.get("conversation_id") and item["conversation_id"] != group_id:
+            return fail("sealed for another group")
+        if not sender or fingerprints.get(sender) != envelope["sender_key"]:
+            return fail("sealed with a key the group's record doesn't name for its sender")
+        if sender not in reading.senders:
+            try:
+                reading.senders[sender] = self._fetch_keys(sender)
+            except Exception:
+                reading.senders[sender] = None
+        keys = reading.senders[sender]
+        if keys is None or keys["fingerprint"] != envelope["sender_key"]:
+            return fail("sealed with a key its sender no longer has")
+        entry = self._entry()[1] or {}
+        day_keys = {k["key_id"]: k for k in entry.get("message_keys") or [] if _is_day_key(k)}
+        try:
+            payload = group_e2e.open_group_message(
+                envelope,
+                lambda kid: e2e.unb64(day_keys[kid]["private"]) if kid in day_keys else None,
+                e2e.unb64(keys["identity_key"]),
+                me,
+                sender,
+                group_id,
+                members_at=lambda seq: state["history"].get(seq),
+            )
+        except ValueError as error:
+            return fail(f"it failed a check: {error}")
+        result = {"opened": {"text": payload["text"], "verified": True}, "payload": payload}
+        message_id = item.get("message_id") or item.get("id")
+        if message_id:
+            at = item.get("posted_at") or item.get("created_at") or ""
+            reading.opened.append({"commitment": envelope["commitment"], "message_id": message_id, "at": at, "result": result})
+        return result
 
     def _send_envelope(self, command: dict) -> dict:
         """A send with an envelope made earlier by seal()."""
@@ -873,6 +1094,8 @@ class AMessage:
         if sender == me:
             copy = ((_read_strict(self.sent_file).get(self.api) or {}).get(me) or {}).get(item.get("message_id") or item.get("id"))
             return {"opened": {"text": copy["text"], "verified": True}, "payload": None} if copy else fail("sent from another machine")
+        if group_e2e.is_group_envelope(envelope):
+            return self._unseal_group(item, reading, envelope, me, sender, fail)
         if not e2e.is_envelope(envelope):
             return fail("not an envelope this version can open")
         entry = self._entry()[1] or {}
