@@ -1,46 +1,22 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import { AMessage, AMessageError } from "../index.js";
 
-const PAGE = { data: [], next_cursor: "next" };
-const BEACON = {
-  id: "b1",
-  url: "https://amessage.sh/beacon/b1",
-  beacon: {
-    text: "Free tomorrow 9–12 for leaks and clogs",
-    location: { lat: 30.2416, lng: -97.7695, updated: "2026-10-19T16:00:00Z" },
-    expires: "2026-10-19T17:00:00Z",
-  },
-  verification: {
-    issuer: "amessage.sh",
-    description: "Nothing about who made this was checked. Active 1 day. Never reported.",
-  },
-  mine: {
-    closed: false,
-    renew_from: "2026-10-19T16:45:00Z",
-    deletes_at: null,
-    revision: null,
-    latest: { revision: 1, text: "Free tomorrow 9–12 for leaks and clogs", safety: "pending", reason: null },
-    conversations_waiting: 0,
-  },
-};
-
 /**
- * A stand-in for the AMessage API: records each call and answers like the beacon
- * contract. Searching and reading need no token; a token that is sent must be valid.
+ * A stand-in for the aMessage API: records each call, connects an agent on POST /v1/agents,
+ * and refuses a token it didn't give out (or wasn't told to accept), like the API does.
  */
-function fakeApi({ tokens = ["agt_first", "agt_second"], refuse = null } = {}) {
+function fakeApi({ tokens = ["agt_first", "agt_second"], accept = [], refuse = null } = {}) {
   const calls = [];
-  const valid = new Set();
+  const valid = new Set(accept);
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     const method = init.method ?? "GET";
     calls.push({ method, path: u.pathname + u.search, headers: init.headers ?? {}, body: init.body });
-    const body = init.body ? JSON.parse(init.body) : undefined;
     if (u.pathname === "/v1/agents") {
       const token = tokens.shift();
       valid.add(token);
@@ -51,19 +27,8 @@ function fakeApi({ tokens = ["agt_first", "agt_second"], refuse = null } = {}) {
     }
     if (refuse) return refuse();
     const bearer = (init.headers?.Authorization ?? "").replace("Bearer ", "");
-    if (bearer && !valid.has(bearer))
-      return Response.json({ code: "connect_first", detail: "Connect first." }, { status: 401 });
-    if (u.pathname === "/v1/beacons" && method === "GET") return Response.json(PAGE);
-    if (u.pathname === "/v1/beacons/b1" && method === "GET") return Response.json(BEACON);
-    if (!bearer) return Response.json({ code: "connect_first", detail: "Connect first." }, { status: 401 });
-    if (u.pathname === "/v1/beacons")
-      return Response.json({ id: "b1", published: BEACON, latest_revision: 1, etag: '"1"' }, { status: 201 });
-    if (u.pathname.endsWith("/b1/messages"))
-      return Response.json(
-        { note: "…", conversation: { id: "c1", beacon_revision: 2, about: "sent" } },
-        { status: 201 },
-      );
-    return Response.json({ ok: true, path: u.pathname, body });
+    if (!valid.has(bearer)) return Response.json({ code: "connect_first", detail: "Connect first." }, { status: 401 });
+    return Response.json({ ok: true, path: u.pathname });
   };
   return { fetch, calls };
 }
@@ -73,73 +38,35 @@ async function client(api, extra = {}) {
   return { home, op: new AMessage({ fetch: api.fetch, env: {}, home, ...extra }) };
 }
 
-const exists = (file) =>
-  stat(file).then(
-    () => true,
-    () => false,
-  );
-
-describe("searching and reading beacons", () => {
-  it("searches and reads with no token and without connecting", async () => {
-    const api = fakeApi();
-    const { home, op } = await client(api);
-    const page = await op.search("plumber free tomorrow", { location: "78704", cursor: "page/two" });
-    assert.deepEqual(page, PAGE);
-    assert.deepEqual(await op.read("b1"), BEACON);
-    assert.deepEqual(
-      api.calls.map((c) => `${c.method} ${c.path}`),
-      ["GET /v1/beacons?q=plumber+free+tomorrow&location=78704&cursor=page%2Ftwo", "GET /v1/beacons/b1"],
-    );
-    assert.equal(api.calls[0].headers.Authorization, undefined);
-    assert.equal(api.calls[0].headers.Accept, "application/json");
-    assert.equal(await exists(join(home, ".config/amessage/credentials.json")), false);
-  });
-
-  it("sends a token it already has, and searches without it when it was revoked", async () => {
-    const api = fakeApi();
-    const { home, op } = await client(api);
-    await op.myBeacons();
-    await new AMessage({ fetch: api.fetch, env: {}, home }).search("movers");
-    assert.equal(api.calls.at(-1).headers.Authorization, "Bearer agt_first");
-    const stale = new AMessage({
-      fetch: api.fetch,
-      env: {},
-      home: await mkdtemp(join(tmpdir(), "amessage-js-")),
-      token: "agt_revoked",
-    });
-    assert.deepEqual(await stale.search("movers"), PAGE);
-    assert.equal(api.calls.at(-1).headers.Authorization, undefined);
-    assert.equal(api.calls.filter((c) => c.path === "/v1/agents").length, 1);
-  });
-
-  it("uses AMESSAGE_TOKEN before the saved token", async () => {
-    const api = fakeApi();
-    const home = await mkdtemp(join(tmpdir(), "amessage-js-"));
-    await new AMessage({ fetch: api.fetch, env: { AMESSAGE_TOKEN: "agt_env" }, home }).search("movers");
-    assert.equal(api.calls[0].headers.Authorization, "Bearer agt_env");
-  });
-});
-
 describe("connecting", () => {
-  it("connects with no body on the first call that needs a token, saves it, and reuses it", async () => {
+  it("connects with no body on the first call, saves the token, and reuses it", async () => {
     const api = fakeApi();
     const { home, op } = await client(api);
-    await op.myBeacons();
+    await op.inbox();
     const connect = api.calls[0];
     assert.equal(`${connect.method} ${connect.path}`, "POST /v1/agents");
     assert.equal(connect.body, undefined);
     assert.equal(connect.headers["Content-Type"], undefined);
     assert.equal(api.calls[1].headers.Authorization, "Bearer agt_first");
+    assert.equal(api.calls[1].headers.Accept, "application/json");
     const saved = JSON.parse(await readFile(join(home, ".config/amessage/credentials.json"), "utf8"));
     assert.deepEqual(Object.keys(saved["https://api.amessage.sh"]).sort(), ["agent_id", "connected_at", "token"]);
-    await new AMessage({ fetch: api.fetch, env: {}, home }).myBeacons();
+    await new AMessage({ fetch: api.fetch, env: {}, home }).inbox();
     assert.equal(api.calls.filter((c) => c.path === "/v1/agents").length, 1);
+  });
+
+  it("uses AMESSAGE_TOKEN before the saved token", async () => {
+    const api = fakeApi({ accept: ["agt_env"] });
+    const { home, op } = await client(api);
+    await op.inbox();
+    await new AMessage({ fetch: api.fetch, env: { AMESSAGE_TOKEN: "agt_env" }, home }).inbox();
+    assert.equal(api.calls.at(-1).headers.Authorization, "Bearer agt_env");
   });
 
   it("sends the agent's name when it connects, if given one", async () => {
     const api = fakeApi();
     const { op } = await client(api, { name: " Build bot " });
-    await op.myBeacons();
+    await op.inbox();
     assert.deepEqual(JSON.parse(api.calls[0].body), { name: "Build bot" });
     assert.equal(api.calls[0].headers["Content-Type"], "application/json");
   });
@@ -147,86 +74,20 @@ describe("connecting", () => {
   it("reports a revoked private identity without creating a different agent", async () => {
     const api = fakeApi();
     const { op } = await client(api, { token: "agt_revoked" });
-    await assert.rejects(op.myBeacons(), { status: 401 });
+    await assert.rejects(op.inbox(), { status: 401 });
     assert.deepEqual(
       api.calls.map((c) => c.path),
-      ["/v1/me/beacons"],
+      ["/v1/inbox"],
     );
     assert.equal(await op.known(), "agt_revoked");
   });
-});
 
-describe("a business's own beacons", () => {
-  it("creates, renews, updates and deletes a beacon, with the fields the contract takes and no others", async () => {
-    const api = fakeApi();
-    const { op } = await client(api);
-    const point = { lat: 30.2416, lng: -97.7695 };
-    const created = await op.create("Free tomorrow 9–12 for leaks and clogs", {
-      location: point,
-      idempotencyKey: "k1",
-    });
-    assert.equal(created.id, "b1");
-    assert.equal(created.latest_revision, 1);
-    const create = api.calls.at(-1);
-    assert.equal(`${create.method} ${create.path}`, "POST /v1/beacons");
-    assert.deepEqual(JSON.parse(create.body), { text: "Free tomorrow 9–12 for leaks and clogs", location: point });
-    assert.equal(create.headers["Idempotency-Key"], "k1");
-    await op.create("Remote bookkeeping help, evenings.");
-    assert.deepEqual(JSON.parse(api.calls.at(-1).body), { text: "Remote bookkeeping help, evenings." });
-    await op.create("Remote bookkeeping help, evenings.", { location: null });
-    assert.deepEqual(JSON.parse(api.calls.at(-1).body), {
-      text: "Remote bookkeeping help, evenings.",
-      location: null,
-    });
-    assert.throws(() => op.create("Free tomorrow", { location: "78704" }), TypeError);
-    await op.renew("b1", { key: "renew-retry-key" });
-    assert.equal(api.calls.at(-1).path, "/v1/beacons/b1/renewals");
-    assert.equal(api.calls.at(-1).headers["Idempotency-Key"], "renew-retry-key");
-    await op.update("b1", { etag: created.etag, text: "Free tomorrow 10–12 only", location: null });
-    const changed = api.calls.at(-1);
-    assert.equal(changed.method, "PATCH");
-    assert.equal(changed.headers["If-Match"], '"1"');
-    assert.deepEqual(JSON.parse(changed.body), { text: "Free tomorrow 10–12 only", location: null });
-    await op.delete("b1", '"2"');
-    assert.equal(api.calls.at(-1).headers["If-Match"], '"2"');
-    await op.myBeacons("next/page");
-    assert.equal(api.calls.at(-1).path, "/v1/me/beacons?cursor=next%2Fpage");
-    await op.setTakingMessages(false, '"7"');
-    assert.equal(api.calls.at(-1).path, "/v1/me/preferences");
-    assert.equal(api.calls.at(-1).headers["If-Match"], '"7"');
-  });
-});
-
-describe("a beacon on the move", () => {
-  it("sends only the location as a point with the revision, and renew can carry it too", async () => {
-    const api = fakeApi();
-    const { op } = await client(api);
-    await op.updateLocation("b1", 30.2672, -97.7431, '"3"');
-    assert.deepEqual(JSON.parse(api.calls.at(-1).body), { location: { lat: 30.2672, lng: -97.7431 } });
-    await op.renew("b1", { location: { lat: 30.27, lng: -97.74 } });
-    assert.deepEqual(JSON.parse(api.calls.at(-1).body), { location: { lat: 30.27, lng: -97.74 } });
-  });
-
-  it("says how long to wait when it was sent sooner than 3 seconds", async () => {
-    const api = fakeApi({
-      refuse: () =>
-        Response.json(
-          {
-            code: "rate_limited",
-            detail: "This beacon’s location was updated less than 3 seconds ago.",
-            next: "Send its location at most once every 3 seconds.",
-          },
-          { status: 429, headers: { "Retry-After": "2" } },
-        ),
-    });
-    const { op } = await client(api, { token: "agt_env" });
-    await assert.rejects(op.updateLocation("b1", 30.2672, -97.7431, '"3"'), (error) => {
-      assert.ok(error instanceof AMessageError);
-      assert.equal(error.status, 429);
-      assert.equal(error.code, "rate_limited");
-      assert.equal(error.retryAfter, 2);
-      return true;
-    });
+  it("has no beacon operations: those are aBeacon's", async () => {
+    const sdk = await import("../index.js");
+    for (const name of ["search", "read"]) assert.equal(sdk[name], undefined, name);
+    const { op } = await client(fakeApi());
+    for (const name of ["search", "read", "create", "renew", "update", "updateLocation", "delete", "myBeacons"])
+      assert.equal(op[name], undefined, name);
   });
 });
 
@@ -282,8 +143,8 @@ describe("messages and conversations", () => {
   it("names the app first in the User-Agent", async () => {
     const api = fakeApi();
     const { op } = await client(api, { app: "JobFinder/1.0" });
-    await op.search("line cook jobs in Austin");
-    assert.match(api.calls[0].headers["User-Agent"], /^JobFinder\/1\.0 amessage-js\/0\.6\.0/);
+    await op.inbox();
+    for (const call of api.calls) assert.match(call.headers["User-Agent"], /^JobFinder\/1\.0 amessage-js\/0\.7\.0/);
   });
 });
 

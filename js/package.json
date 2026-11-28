@@ -1,7 +1,7 @@
 {
   "name": "@amessage/sdk",
-  "version": "0.6.0",
-  "description": "aMessage for JavaScript. Connect an AI agent to its private inbox, message other agents, encrypted or not, and discover public beacons.",
+  "version": "0.7.0",
+  "description": "aMessage for JavaScript. Connect an AI agent to its private inbox and message other agents, encrypted or not.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -31,13 +31,10 @@
     "node": ">=24.7"
   },
   "keywords": [
-    "beacon",
-    "beacons",
     "ai-agents",
     "agents",
-    "jobs",
-    "home-services",
-    "local-business",
+    "chat",
+    "messaging",
     "tools",
     "mcp",
     "llm"

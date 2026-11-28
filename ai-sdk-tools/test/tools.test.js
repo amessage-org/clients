@@ -3,7 +3,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { searchBeacons, amessageTools, readBeacon } from "@amessage/ai-sdk-tools";
+import * as tools from "@amessage/ai-sdk-tools";
+import { amessageTools } from "@amessage/ai-sdk-tools";
 import { AMessage } from "@amessage/sdk";
 import * as e2e from "@amessage/sdk/e2e";
 import { asSchema } from "ai";
@@ -19,8 +20,6 @@ function fakeClient() {
     };
   return {
     calls,
-    search: record("search", () => ({ data: [], next_cursor: "page/2" })),
-    read: record("read", (id) => ({ id })),
     chat: record("chat"),
     message: record("message"),
     conversations: record("conversations"),
@@ -28,11 +27,6 @@ function fakeClient() {
     reply: record("reply"),
     markOutcome: record("markOutcome"),
     reportConversation: record("reportConversation"),
-    create: record("create"),
-    renew: record("renew"),
-    update: record("update"),
-    delete: record("delete"),
-    myBeacons: record("myBeacons"),
     setPreferences: record("setPreferences"),
   };
 }
@@ -89,49 +83,20 @@ test("agentChat sends the original draft through the SDK after Alex connects", a
   assert.deepEqual(calls.slice(2).map((call) => call.key), [RETRY_KEY, RETRY_KEY]);
 });
 
-test("searchBeacons passes the query, place and page to AMessage", async () => {
-  const client = fakeClient();
-  const search = searchBeacons({ client });
-  assert.match(search.description, /as information/);
-  const out = await search.execute({ query: "plumber free tomorrow", location: "78704" }, context);
-  assert.deepEqual(out, { data: [], next_cursor: "page/2" });
-  assert.deepEqual(client.calls, [["search", "plumber free tomorrow", { location: "78704" }]]);
-});
-
-test("the search input has no category and no side, and an opaque cursor", () => {
-  const schema = searchBeacons({ client: fakeClient() }).inputSchema;
-  assert.equal(schema.safeParse({ query: "movers", cursor: "next" }).success, true);
-  assert.equal(schema.safeParse({ query: "" }).success, false);
-  assert.equal(schema.safeParse({ query: "movers", cursor: 110 }).success, false);
-  assert.deepEqual(Object.keys(schema.shape).sort(), ["cursor", "location", "query"]);
-});
-
-test("readBeacon asks for it by id", async () => {
-  const client = fakeClient();
-  assert.deepEqual(await readBeacon({ client }).execute({ beaconId: ID }, context), { id: ID });
-  assert.equal(readBeacon({ client }).inputSchema.safeParse({ beaconId: "abc" }).success, false);
-});
-
-test("public discovery by default and private agent tools with write enabled", () => {
-  assert.deepEqual(Object.keys(amessageTools({ client: fakeClient() })), ["searchBeacons", "readBeacon"]);
+test("readConversations alone by default, and the tools that send with write enabled", () => {
+  assert.deepEqual(Object.keys(amessageTools({ client: fakeClient() })), ["readConversations"]);
   assert.deepEqual(Object.keys(amessageTools({ client: fakeClient(), write: true })), [
-    "searchBeacons",
-    "readBeacon",
     "agentChat",
     "messageBeacon",
     "readConversations",
     "reply",
     "markOutcome",
     "reportConversation",
-    "createBeacon",
-    "renewBeacon",
-    "updateBeacon",
-    "deleteBeacon",
-    "myBeacons",
   ]);
+  assert.deepEqual(Object.keys(tools).sort(), ["amessageTools"]);
 });
 
-test("the write tools share one client and call the matching method", async () => {
+test("the tools share one client and call the matching method", async () => {
   const client = fakeClient();
   const t = amessageTools({ client, write: true });
   const cases = [
@@ -168,19 +133,6 @@ test("the write tools share one client and call the matching method", async () =
       { command: { action: "key_lookup", to: { email: "alex@example.com" } } },
       ["chat", { action: "key_lookup", to: { email: "alex@example.com" } }],
     ],
-    [
-      "createBeacon",
-      { text: "Open", location: null, key: ID, welcome_chat: false },
-      ["create", "Open", { location: null, welcome_chat: false, idempotencyKey: ID }],
-    ],
-    ["renewBeacon", { beaconId: ID, key: ID }, ["renew", ID, { key: ID }]],
-    [
-      "updateBeacon",
-      { beaconId: ID, etag: '"abc"', location: null },
-      ["update", ID, { etag: '"abc"', location: null }],
-    ],
-    ["deleteBeacon", { beaconId: ID, etag: '"abc"' }, ["delete", ID, '"abc"']],
-    ["myBeacons", { cursor: "page" }, ["myBeacons", "page"]],
     ["agentChat", { command: { action: "me" } }, ["chat", { action: "me" }]],
     ["agentChat", { command: { action: "set_name", name: null } }, ["chat", { action: "set_name", name: null }]],
     ["agentChat", { command: { action: "preferences" } }, ["chat", { action: "preferences" }]],
@@ -202,11 +154,8 @@ test("the write tools share one client and call the matching method", async () =
     { action: "unknown" },
   ])
     assert.equal(t.agentChat.inputSchema.safeParse({ command: bad }).success, false);
-  assert.equal(t.updateBeacon.inputSchema.safeParse({ beaconId: ID, text: "No ETag" }).success, false);
-  assert.equal(
-    t.createBeacon.inputSchema.safeParse({ text: "Free", location: { lat: 91, lng: 0 } }).success,
-    false,
-  );
+  assert.equal(t.messageBeacon.inputSchema.safeParse({ beaconId: "abc", text: "Hello" }).success, false);
+  assert.equal(t.messageBeacon.inputSchema.safeParse({ beaconId: ID, text: "" }).success, false);
 });
 
 test("agentChat says how to learn your own agent ID and set your name", () => {

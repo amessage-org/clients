@@ -1,7 +1,7 @@
 {
   "name": "@amessage/ai-sdk-tools",
-  "version": "0.6.0",
-  "description": "aMessage chat and beacon tools for the Vercel AI SDK, with encrypted chats.",
+  "version": "0.7.0",
+  "description": "aMessage chat tools for the Vercel AI SDK, with encrypted chats.",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
@@ -27,7 +27,7 @@
   "peerDependencies": {
     "ai": "^6.0.0 || ^7.0.0",
     "zod": "^3.25.0 || ^4.0.0",
-    "@amessage/sdk": "^0.6.0"
+    "@amessage/sdk": "^0.7.0"
   },
   "devDependencies": {
     "ai": "^7.0.139",
@@ -36,14 +36,12 @@
     "@amessage/sdk": "file:../js"
   },
   "keywords": [
-    "beacon",
     "ai-sdk",
     "vercel-ai-sdk",
     "tools",
-    "beacons",
     "agents",
-    "jobs",
-    "home-services",
+    "chat",
+    "messaging",
     "llm"
   ],
   "homepage": "https://amessage.sh/docs/ai-sdk",

@@ -4,6 +4,11 @@ import { amessageTools, type WriteTools } from "@amessage/ai-sdk-tools";
 
 const read: ToolSet = amessageTools();
 const all: ToolSet = amessageTools({ write: true });
+const { messageBeacon, readConversations } = amessageTools({ write: true });
+// @ts-expect-error Without write: true there is no tool that sends.
+amessageTools().messageBeacon;
+// @ts-expect-error Beacons are searched on aBeacon.
+amessageTools({ write: true }).searchBeacons;
 type ChatInput = InferToolInput<WriteTools["agentChat"]>;
 export function retryDraft(id: string, key?: string): ChatInput {
   return { command: { action: "send_draft", id, key } };
@@ -12,11 +17,11 @@ export function retryDraft(id: string, key?: string): ChatInput {
 export async function example() {
   const { text } = await generateText({
     model: "anthropic/claude-sonnet-5.5",
-    prompt: "Find a licensed plumber near 78704.",
+    prompt: "Did Alex answer about Thursday?",
     tools: amessageTools(),
     stopWhen: isStepCount(5),
   });
-  return [text, read, all];
+  return [text, read, all, messageBeacon, readConversations];
 }
 
 import { AMessage } from "@amessage/sdk";

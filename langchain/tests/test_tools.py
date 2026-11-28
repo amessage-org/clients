@@ -7,7 +7,8 @@ from pydantic import ValidationError
 
 from langchain_tests.unit_tests import ToolsUnitTests
 
-from langchain_amessage import AgentChat, SearchBeacons, ReadBeacon, amessage_tools
+import langchain_amessage
+from langchain_amessage import AgentChat, MessageBeacon, amessage_tools
 
 
 class FakeClient:
@@ -23,59 +24,37 @@ class FakeClient:
 
         return record
 
-    def search(self, query, location=None, cursor=None):
-        self.calls.append(("search", query, location, cursor))
-        return {"data":[], "next_cursor":"page/2"}
 
-    def read(self, beacon_id):
-        self.calls.append(("read", beacon_id))
-        return {"id": beacon_id}
-
-
-def test_find_passes_the_query_place_and_page():
-    client = FakeClient()
-    out = SearchBeacons(client=client).invoke({"query": "plumber free tomorrow", "location": "78704"})
-    assert json.loads(out) == {"data":[], "next_cursor":"page/2"}
-    assert client.calls == [("search", "plumber free tomorrow", "78704", None)]
-
-
-def test_the_find_input_has_no_category_and_no_side():
-    tool = SearchBeacons(client=FakeClient())
-    assert set(tool.args) == {"query", "location", "cursor"}
-    for bad in ({"query": ""}, {"query": "movers", "cursor": 110}):
-        try:
-            tool.invoke(bad)
-        except Exception:
-            continue
-        raise AssertionError(f"{bad} was accepted")
-
-
-def test_reading_a_beacon_asks_for_it_by_id():
-    client = FakeClient()
-    assert json.loads(ReadBeacon(client=client).invoke({"beacon_id":"abc"})) == {"id":"abc"}
-    assert client.calls == [("read", "abc")]
-
-
-def test_only_the_read_tools_unless_asked_for_write_and_then_the_ten():
-    assert [t.name for t in amessage_tools(client=FakeClient())] == ["search_beacons", "read_beacon"]
+def test_only_read_conversations_unless_asked_for_write_and_then_the_six():
+    assert [t.name for t in amessage_tools(client=FakeClient())] == ["read_conversations"]
     assert [t.name for t in amessage_tools(client=FakeClient(), write=True)] == [
-        "search_beacons",
-        "read_beacon",
+        "read_conversations",
         "agent_chat",
         "message_beacon",
-        "read_conversations",
         "reply",
         "mark_outcome",
         "report_conversation",
-        "create_beacon",
-        "renew_beacon",
-        "update_beacon",
-        "delete_beacon",
-        "my_beacons",
+    ]
+    assert sorted(set(langchain_amessage.__all__) - {"__version__"}) == [
+        "AgentChat",
+        "MarkOutcome",
+        "MessageBeacon",
+        "ReadConversations",
+        "Reply",
+        "ReportConversation",
+        "amessage_tools",
     ]
 
 
-def test_the_write_tools_share_one_client_and_call_the_matching_method():
+def test_message_beacon_needs_a_beacon_id_and_the_words():
+    tool = MessageBeacon(client=FakeClient())
+    assert set(tool.args) == {"beacon_id", "text", "key"}
+    for bad in ({"beacon_id": "", "text": "Hi"}, {"beacon_id": "b", "text": ""}, {"text": "Hi"}):
+        with pytest.raises(ValidationError):
+            tool.invoke(bad)
+
+
+def test_the_tools_share_one_client_and_call_the_matching_method():
     client = FakeClient()
     tools = {t.name: t for t in amessage_tools(client=client, write=True)}
     cases = [
@@ -87,13 +66,6 @@ def test_the_write_tools_share_one_client_and_call_the_matching_method():
         ("mark_outcome", {"message_id":"m","outcome":"booked"}, ("mark_outcome",("m","booked"),{})),
         ("report_conversation", {"conversation_id":"c","reason":"spam"}, ("report_conversation",("c","spam"),{"key":None,"block":True})),
         ("report_conversation", {"conversation_id":"c","reason":"abuse","reveal":["m"]}, ("report_conversation",("c","abuse"),{"key":None,"block":True,"reveal":["m"]})),
-        ("create_beacon", {"text":"Open","welcome_chat":False}, ("create",("Open",),{"location":None,"idempotency_key":None,"welcome_chat":False})),
-        ("renew_beacon", {"beacon_id":"b","key":"write"}, ("renew",("b",),{"key":"write"})),
-        ("renew_beacon", {"beacon_id":"b","location":None}, ("renew",("b",),{"location":None,"key":None})),
-        ("update_beacon", {"beacon_id":"b","etag":'"a"',"text":"Free"}, ("update",("b",),{"etag":'"a"',"text":"Free"})),
-        ("update_beacon", {"beacon_id":"b","etag":'"a"',"location":None}, ("update",("b",),{"etag":'"a"',"location":None})),
-        ("delete_beacon", {"beacon_id":"b","etag":'"a"'}, ("delete",("b",'"a"'),{})),
-        ("my_beacons", {"cursor":"page"}, ("my_beacons",(),{"cursor":"page"})),
     ]
     for name, args, expected in cases:
         assert json.loads(tools[name].invoke(args)) == {"ok":True}
@@ -313,12 +285,12 @@ def test_with_encryption_on_agent_chat_seals_on_this_machine_and_reading_opens_t
     assert amessage_tools(write=True, encryption=True)[0].client.encryption is True
 
 
-class TestSearchBeaconsStandard(ToolsUnitTests):
+class TestMessageBeaconStandard(ToolsUnitTests):
     """LangChain's own checks for a tool."""
 
     @property
     def tool_constructor(self):
-        return SearchBeacons
+        return MessageBeacon
 
     @property
     def tool_constructor_params(self):
@@ -326,4 +298,4 @@ class TestSearchBeaconsStandard(ToolsUnitTests):
 
     @property
     def tool_invoke_params_example(self):
-        return {"query": "plumber free tomorrow near 78704"}
+        return {"beacon_id": "132d7d23-7a6a-45ad-a684-d18905e79671", "text": "Can you come Thursday at 10?"}

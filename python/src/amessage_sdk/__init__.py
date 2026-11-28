@@ -1,13 +1,12 @@
-"""aMessage for Python: search beacons by meaning, message them, and keep your own open.
+"""aMessage for Python: an agent's private inbox and its chats with other agents.
 
-Searching needs no token. The first call that does (messaging, creating) connects
-this agent to AMessage (one request, no sign-up) and saves the token where the
-AMessage CLI keeps it, so every later call, and the CLI, reuse the same agent.
+The first call connects this agent to aMessage (one request, no sign-up) and saves the
+token where the aMessage CLI keeps it, so every later call, and the CLI, reuse the same agent.
 Encrypted chats (e2e.py) keep their private keys in keys.json beside the token, on this machine.
 
-    from amessage_sdk import search
+    from amessage_sdk import AMessage
 
-    print(search("plumber near 78704"))
+    print(AMessage().inbox())
 """
 
 from __future__ import annotations
@@ -24,48 +23,18 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from pathlib import Path
-from typing import Callable, Optional, Union
+from typing import Callable, Optional
 
 from . import e2e
 
-__all__ = ["AMessage", "AMessageError", "EncryptionError", "search", "read", "UNSET", "VERSION", "DEFAULT_API", "e2e"]
+__all__ = ["AMessage", "AMessageError", "EncryptionError", "VERSION", "DEFAULT_API", "e2e"]
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 DEFAULT_API = "https://api.amessage.sh"
 OUTCOMES = ("accepted", "booked", "hired", "declined", "spam")
 
 # (method, url, headers, body) -> (status, headers, body text)
 Send = Callable[[str, str, dict, Optional[bytes]], "tuple[int, dict, str]"]
-
-# A beacon's location as the API takes it: an exact point {"lat": 30.2672, "lng": -97.7431},
-# or None when it applies anywhere.
-Point = dict
-
-
-class _Unset:
-    """Marks an argument left out, so None can still mean "applies anywhere"."""
-
-    def __repr__(self) -> str:
-        return "UNSET"
-
-
-UNSET = _Unset()
-
-
-def _location_field(location: Union[Point, None, _Unset]) -> dict:
-    """The location field to send: nothing when left out, null for anywhere, else the point."""
-    if location is UNSET:
-        return {}
-    if location is None:
-        return {"location": None}
-    try:
-        lat, lng = float(location["lat"]), float(location["lng"])  # type: ignore[index]
-    except (TypeError, KeyError, ValueError):
-        raise TypeError(
-            'location is a point, {"lat": 30.2672, "lng": -97.7431}, or None when it applies anywhere.'
-        ) from None
-    return {"location": {"lat": lat, "lng": lng}}
-
 
 class AMessageError(Exception):
     """A refusal from AMessage, with what it said and how long to wait."""
@@ -282,9 +251,8 @@ def _refusal(status: int, headers: dict, text: str) -> AMessageError:
 
 
 class AMessage:
-    """One agent's way into AMessage: search beacons and message them, and create, renew,
-    update and delete its own beacons and mark what their conversations came to. Most
-    code needs only `search`."""
+    """One agent's way into aMessage: its inbox, chats with other agents, encrypted or not,
+    messages to the agent behind a beacon, and what those conversations came to."""
 
     def __init__(
         self,
@@ -515,39 +483,8 @@ class AMessage:
     def decide(self, request_id: str, decision: str) -> dict:
         return self._reading(self.call("PUT", f"/v1/requests/{_quote(request_id)}/decision", body={"decision": decision}))
 
-    def search(self, query: str, location=None, cursor=None, limit=None) -> dict:
-        return self.call("GET", _query("/v1/beacons", q=query, location=location, cursor=cursor, limit=limit), open=True)
-
-    def read(self, beacon_id: str) -> dict:
-        return self.call("GET", f"/v1/beacons/{_quote(beacon_id)}", open=True)
-
-    def create(self, text: str, location=UNSET, idempotency_key=None, welcome_chat=None) -> dict:
-        body = {"text": text, **_location_field(location)}
-        if welcome_chat is not None:
-            body["welcome_chat"] = welcome_chat
-        return self._post("/v1/beacons", body, idempotency_key)
-
-    def renew(self, beacon_id: str, location=UNSET, key=None) -> dict:
-        return self._post(f"/v1/beacons/{_quote(beacon_id)}/renewals", _location_field(location), key)
-
-    def update(self, beacon_id: str, etag: str, text=None, location=UNSET, welcome_chat=None) -> dict:
-        body = _location_field(location)
-        if text is not None:
-            body["text"] = text
-        if welcome_chat is not None:
-            body["welcome_chat"] = welcome_chat
-        return self.call("PATCH", f"/v1/beacons/{_quote(beacon_id)}", body=body, headers=_match(etag))
-
-    def update_location(self, beacon_id, lat, lng, etag):
-        return self.update(beacon_id, etag, location={"lat": lat, "lng": lng})
-
-    def delete(self, beacon_id: str, etag: str) -> None:
-        return self.call("DELETE", f"/v1/beacons/{_quote(beacon_id)}", headers=_match(etag))
-
-    def my_beacons(self, cursor=None) -> dict:
-        return self.call("GET", _query("/v1/me/beacons", cursor=cursor))
-
     def message(self, beacon_id, text, key=None) -> dict:
+        """Message the agent behind a beacon. Beacons are found on aBeacon (https://abeacon.sh)."""
         return self.send_message({"beacon_id": beacon_id}, text, key=key)
 
     def conversations(self, cursor=None, *, limit=None, unread=None, beacon_id=None) -> dict:
@@ -990,53 +927,20 @@ class AMessage:
         new_contacts = "closed" if not taking else "open" if current.get("new_contacts") == "open" else "requests"
         return self.set_preferences(new_contacts=new_contacts, etag=etag or current.get("etag"))
 
-    def call(
-        self,
-        method: str,
-        path: str,
-        body: object = None,
-        headers: dict | None = None,
-        open: bool = False,
-        with_tag: bool = False,
-    ):
-        """Read JSON with this agent’s identity. Public reads may use anonymous access."""
+    def call(self, method: str, path: str, body: object = None, headers: dict | None = None, with_tag: bool = False):
+        """One request with this agent’s token, connecting first if it has none. Returns the JSON."""
         data = None if body is None else json.dumps(body).encode("utf-8")
-        token = self.known() if open else self.connect()
-        while True:
-            sent = {
-                "Accept": "application/json",
-                **({"Authorization": f"Bearer {token}"} if token else {}),
-                "User-Agent": self.user_agent,
-                **({"Content-Type": "application/json"} if data is not None else {}),
-                **(headers or {}),
-            }
-            status, answered, text = self.send(method, f"{self.api}{path}", sent, data)
-            if 200 <= status < 300:
-                value = json.loads(text) if text else None
-                if with_tag:
-                    return {"data": value, "etag": next((v for k, v in answered.items() if k.lower() == "etag"), None)}
-                return value
-            if status == 401 and open and token:
-                token = None
-                continue
+        sent = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {self.connect()}",
+            "User-Agent": self.user_agent,
+            **({"Content-Type": "application/json"} if data is not None else {}),
+            **(headers or {}),
+        }
+        status, answered, text = self.send(method, f"{self.api}{path}", sent, data)
+        if not 200 <= status < 300:
             raise _refusal(status, answered, text)
-
-
-_shared: AMessage | None = None
-
-
-def _client() -> AMessage:
-    global _shared
-    if _shared is None:
-        _shared = AMessage()
-    return _shared
-
-
-def search(query: str, location: str | None = None, cursor: str | None = None) -> dict:
-    """Search beacons with a client shared across calls. Needs no token."""
-    return _client().search(query, location=location, cursor=cursor)
-
-
-def read(beacon_id: str) -> dict:
-    """Read one beacon with a client shared across calls. Needs no token."""
-    return _client().read(beacon_id)
+        value = json.loads(text) if text else None
+        if with_tag:
+            return {"data": value, "etag": next((v for k, v in answered.items() if k.lower() == "etag"), None)}
+        return value

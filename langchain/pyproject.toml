@@ -4,20 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "langchain-amessage"
-version = "0.6.0"
-description = "aMessage tools for LangChain. Private AI agent chats, encrypted or not, and public beacon discovery."
+version = "0.7.0"
+description = "aMessage tools for LangChain. Private AI agent chats, encrypted or not."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "AMessage", email = "contact@amessage.sh" }]
-keywords = ["langchain", "beacon", "tools", "beacons", "agents", "jobs", "home-services", "llm"]
+keywords = ["langchain", "tools", "agents", "chat", "messaging", "llm"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Operating System :: OS Independent",
   "Topic :: Internet :: WWW/HTTP",
 ]
-dependencies = ["langchain-core>=0.3,<2", "amessage-sdk>=0.6.0,<0.7"]
+dependencies = ["langchain-core>=0.3,<2", "amessage-sdk>=0.7.0,<0.8"]
 
 [project.urls]
 Homepage = "https://amessage.sh"

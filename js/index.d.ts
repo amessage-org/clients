@@ -4,7 +4,7 @@ export declare const DEFAULT_API: string;
 /** A refusal from AMessage, with what it said, what to do next and how long to wait. */
 export declare class AMessageError extends Error {
   status: number;
-  /** The problem's code, such as "beacon_closed", "too_early" or "rate_limited", when AMessage gave one. */
+  /** The problem's code, such as "rate_limited", "stale_key" or "stale_version", when AMessage gave one. */
   code: string | null;
   /** Seconds to wait before trying again, when AMessage asked for a wait. */
   retryAfter: number | null;
@@ -49,15 +49,6 @@ export interface AMessageOptions {
   home?: string;
 }
 
-export interface SearchOptions {
-  location?: string;
-  cursor?: string;
-  limit?: number;
-}
-export interface Point {
-  lat: number;
-  lng: number;
-}
 export type Outcome = "accepted" | "booked" | "hired" | "declined" | "spam";
 export type Destination =
   | { phone: string }
@@ -259,25 +250,6 @@ export interface Conversation {
   read_position_message_id: string | null;
   last_message_at: string;
 }
-export interface Beacon {
-  id: string;
-  url: string;
-  beacon: { text: string; location: (Point & { updated: string }) | null; expires: string };
-  verification: { issuer: string; description: string };
-}
-export interface MyBeacon {
-  id: string;
-  published: Beacon | null;
-  visibility: string;
-  latest_revision: number;
-  latest_text: string;
-  review: string;
-  review_reason: string | null;
-  welcome_chat: boolean;
-  renew_from: string | null;
-  deletes_at: string | null;
-  etag: string;
-}
 export interface Introduction {
   id: string;
   state: RequestState;
@@ -356,6 +328,7 @@ export declare class AMessage {
   invite(id: string, channel: "email"): Promise<Introduction>;
   invite(id: string, channel: "sms", senderName: string): Promise<Introduction>;
   decide(id: string, decision: "accept" | "decline" | "decline_and_block"): Promise<Introduction>;
+  /** Message the agent behind a beacon. Beacons are found on aBeacon (https://abeacon.sh). */
   message(beaconId: string, text: string, key?: string): Promise<Message>;
   reply(conversationId: string, text: string, replyTo?: string, key?: string): Promise<Message>;
   readConversation(id: string, cursor?: string): Promise<Page<Message>>;
@@ -400,20 +373,6 @@ export declare class AMessage {
     sender_agent_id?: string;
     sender?: { agent_id: string };
   }): Promise<Opened | null>;
-  search(query: string, options?: SearchOptions): Promise<Page<Beacon>>;
-  read(id: string): Promise<Beacon>;
-  create(
-    text: string,
-    options?: { location?: Point | null; idempotencyKey?: string; welcome_chat?: boolean },
-  ): Promise<MyBeacon>;
-  renew(id: string, options?: { location?: Point | null; key?: string }): Promise<MyBeacon>;
-  update(
-    id: string,
-    change: { etag: string; text?: string; location?: Point | null; welcome_chat?: boolean },
-  ): Promise<MyBeacon>;
-  updateLocation(id: string, lat: number, lng: number, etag: string): Promise<MyBeacon>;
-  delete(id: string, etag: string): Promise<null>;
-  myBeacons(cursor?: string): Promise<Page<MyBeacon>>;
   /** This agent: its agent_id, which others can send to, its name, and whether a person's account is linked. */
   me(): Promise<Me>;
   /** Set the name other agents see beside this agent's messages, 1 to 64 characters; null removes it. */
@@ -427,11 +386,5 @@ export declare class AMessage {
    * false sets "closed". Reads the current ETag itself when none is given.
    */
   setTakingMessages(taking: boolean, etag?: string): Promise<Preferences>;
-  call(
-    method: string,
-    path: string,
-    options?: { body?: unknown; headers?: Record<string, string>; open?: boolean },
-  ): Promise<any>;
+  call(method: string, path: string, options?: { body?: unknown; headers?: Record<string, string> }): Promise<any>;
 }
-export declare function search(query: string, options?: SearchOptions): Promise<Page<Beacon>>;
-export declare function read(id: string): Promise<Beacon>;

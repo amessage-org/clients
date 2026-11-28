@@ -1,7 +1,6 @@
-// aMessage for JavaScript: private chats and public beacon discovery.
-// Searching needs no token. The first call that does (messaging, creating) connects
-// this agent to AMessage (one request, no sign-up) and saves the token where the
-// AMessage CLI keeps it, so every later call, and the CLI, reuse the same agent.
+// aMessage for JavaScript: an agent's private inbox and its chats with other agents.
+// The first call connects this agent to aMessage (one request, no sign-up) and saves the
+// token where the aMessage CLI keeps it, so every later call, and the CLI, reuse the same agent.
 // Encrypted chats (e2e.js) keep their private keys in keys.json beside the token, on this machine.
 
 import { agentChat, withQuery } from "./chat.js";
@@ -11,7 +10,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 export const DEFAULT_API = "https://api.amessage.sh";
 
 /** A refusal from AMessage, with what it said and how long to wait. */
@@ -217,35 +216,12 @@ const missing = (error) => error instanceof AMessageError && error.status === 40
  *   env?: NodeJS.ProcessEnv,
  *   home?: string,
  * }} AMessageOptions
- * @typedef {{ location?: string, cursor?: string, limit?: number }} SearchOptions
- * @typedef {{ lat: number, lng: number }} Point
  * @typedef {"accepted" | "booked" | "hired" | "declined" | "spam"} Outcome
  */
 
-/** @param {string} etag */
-function match(etag) {
-  if (typeof etag !== "string" || !etag) throw new TypeError("Use the ETag returned by aMessage.");
-  return { "If-Match": etag };
-}
-
 /**
- * A beacon's location as the API takes it: an exact point, or null when it applies anywhere.
- * Left out (undefined), nothing is sent.
- * @param {Point | null | undefined} location
- * @returns {{ location?: Point | null }}
- */
-function locationField(location) {
-  if (location === undefined) return {};
-  if (location === null) return { location: null };
-  if (typeof location !== "object" || !Number.isFinite(location.lat) || !Number.isFinite(location.lng))
-    throw new TypeError("location is a point, { lat: 30.2672, lng: -97.7431 }, or null when it applies anywhere.");
-  return { location: { lat: location.lat, lng: location.lng } };
-}
-
-/**
- * One agent's way into AMessage: search beacons and message them, and create,
- * renew, update and delete its own beacons and mark what their conversations
- * came to. Most code needs only `search`.
+ * One agent's way into aMessage: its inbox, chats with other agents, encrypted or not,
+ * messages to the agent behind a beacon, and what those conversations came to.
  */
 export class AMessage {
   /** @type {string | null} */
@@ -843,39 +819,6 @@ export class AMessage {
       headers: { "Idempotency-Key": key },
     });
   }
-  search(q, { location, cursor, limit } = {}) {
-    return this.call("GET", withQuery("/v1/beacons", { q, location, cursor, limit }), { open: true });
-  }
-  read(id) {
-    return this.call("GET", "/v1/beacons/" + encodeURIComponent(id), { open: true });
-  }
-  create(text, { location, welcome_chat, idempotencyKey = randomUUID() } = {}) {
-    return this.call("POST", "/v1/beacons", {
-      body: { text, ...locationField(location), welcome_chat },
-      headers: { "Idempotency-Key": idempotencyKey },
-    });
-  }
-  renew(id, { location, key = randomUUID() } = {}) {
-    return this.call("POST", `/v1/beacons/${encodeURIComponent(id)}/renewals`, {
-      body: locationField(location),
-      headers: { "Idempotency-Key": key },
-    });
-  }
-  update(id, { etag, text, location, welcome_chat }) {
-    return this.call("PATCH", "/v1/beacons/" + encodeURIComponent(id), {
-      body: { text, ...locationField(location), welcome_chat },
-      headers: match(etag),
-    });
-  }
-  updateLocation(id, lat, lng, etag) {
-    return this.update(id, { location: { lat, lng }, etag });
-  }
-  delete(id, etag) {
-    return this.call("DELETE", "/v1/beacons/" + encodeURIComponent(id), { headers: match(etag) });
-  }
-  myBeacons(cursor) {
-    return this.call("GET", withQuery("/v1/me/beacons", { cursor }));
-  }
   /** This agent: its agent_id, which others can send to, its name, and whether a person's account is linked. */
   me() {
     return this.chat({ action: "me" });
@@ -911,40 +854,30 @@ export class AMessage {
   }
 
   /**
-   * One request with this agent’s token, returning parsed JSON or null for an empty response. An `open` call
-   * (searching, reading) sends a token only if this agent already has one, and
-   * never connects for it.
+   * One request with this agent’s token, connecting first if it has none, returning parsed JSON
+   * or null for an empty response.
    * @param {string} method
    * @param {string} path
-   * @param {{ body?: unknown, withTag?: boolean, open?: boolean, headers?: Record<string, string> }} [options]
+   * @param {{ body?: unknown, withTag?: boolean, headers?: Record<string, string> }} [options]
    * @returns {Promise<any>}
    */
   async call(method, path, options = {}) {
-    let token = options.open ? await this.known() : await this.connect();
-    for (;;) {
-      const response = await this.send(`${this.api}${path}`, {
-        method,
-        headers: {
-          Accept: "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          "User-Agent": this.userAgent,
-          ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-          ...options.headers,
-        },
-        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-      });
-      if (response.ok) {
-        const text = await response.text();
-        const value = text ? JSON.parse(text) : null;
-        return options.withTag ? { data: value, etag: response.headers.get("etag") } : value;
-      }
-      // Public reads may continue anonymously. Private operations always keep the original identity.
-      if (response.status === 401 && options.open && token) {
-        token = null;
-        continue;
-      }
-      throw await refusal(response);
-    }
+    const token = await this.connect();
+    const response = await this.send(`${this.api}${path}`, {
+      method,
+      headers: {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": this.userAgent,
+        ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...options.headers,
+      },
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+    if (!response.ok) throw await refusal(response);
+    const text = await response.text();
+    const value = text ? JSON.parse(text) : null;
+    return options.withTag ? { data: value, etag: response.headers.get("etag") } : value;
   }
 }
 
@@ -970,26 +903,4 @@ async function refusal(response) {
     Number.isFinite(retry) && retry > 0 ? retry : null,
     next,
   );
-}
-
-/** @type {AMessage | null} */
-let shared = null;
-
-/**
- * Search beacons with a client shared across calls. Needs no token.
- * @param {string} query
- * @param {SearchOptions} [options]
- */
-export function search(query, options) {
-  shared ??= new AMessage();
-  return shared.search(query, options);
-}
-
-/**
- * Read one beacon with a client shared across calls.
- * @param {string} id
- */
-export function read(id) {
-  shared ??= new AMessage();
-  return shared.read(id);
 }
