@@ -341,6 +341,19 @@ export class AMessage {
         return this.agentKeys(command.agent_id);
       case "key_lookup":
         return this.lookupKeys(command.to);
+      // Group changes go through the methods that sign them in an encrypted group.
+      case "create_group":
+        return this.createGroup(command.name, command.members, { encrypted: command.encrypted === true, key: command.key });
+      case "add_members":
+        return this.addMembers(command.id, command.members, { key: command.key });
+      case "remove_member":
+        return this.removeMember(command.id, command.agent_id);
+      case "leave_group":
+        return this.leaveGroup(command.id);
+      case "rename_group":
+        return this.renameGroup(command.id, command.name);
+      case "make_admin":
+        return this.makeAdmin(command.id, command.agent_id);
       case "read":
       case "messages":
       case "request":

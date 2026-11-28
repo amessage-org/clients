@@ -34,6 +34,16 @@ function fakeClient() {
     delete: record("delete"),
     myBeacons: record("myBeacons"),
     setPreferences: record("setPreferences"),
+    groups: {
+      create: record("groups.create", () => ({ group: { id: "g1" }, invites: [] })),
+      members: record("groups.members"),
+      add: record("groups.add"),
+      remove: record("groups.remove"),
+      leave: record("groups.leave"),
+      rename: record("groups.rename"),
+      makeAdmin: record("groups.makeAdmin"),
+      changes: record("groups.changes"),
+    },
   };
 }
 
@@ -118,6 +128,7 @@ test("public discovery by default and private agent tools with write enabled", (
     "searchBeacons",
     "readBeacon",
     "agentChat",
+    "groups",
     "messageBeacon",
     "readConversations",
     "reply",
@@ -402,4 +413,17 @@ test("with encryption on, agentChat's send seals on this machine and reading ope
   assert.equal(published.length, 1);
   assert.equal(published[0].message_keys.length, 7, "a week of day keys, published once");
   for (const k of published[0].message_keys) assert.equal(e2e.checkMessageKey(e2e.unb64(published[0].identity_key), k), true);
+});
+
+test("groups starts a group and manages it through the client's groups", async () => {
+  const client = fakeClient();
+  const { groups } = amessageTools({ client, write: true });
+  const bob = "b0b00000-0000-4000-8000-000000000002";
+  await groups.execute({ action: "create", name: "Kitchen remodel", members: [{ agent_id: bob }], encrypted: true }, context);
+  await groups.execute({ action: "remove", groupId: "6db95e3f-8123-4fe5-8707-f9365d131aeb", agentId: bob }, context);
+  assert.deepEqual(client.calls, [
+    ["groups.create", "Kitchen remodel", [{ agent_id: bob }], { encrypted: true, key: undefined }],
+    ["groups.remove", "6db95e3f-8123-4fe5-8707-f9365d131aeb", bob],
+  ]);
+  await assert.rejects(groups.execute({ action: "leave" }, context), /needs groupId/);
 });

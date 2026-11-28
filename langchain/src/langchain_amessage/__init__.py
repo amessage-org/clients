@@ -4,6 +4,7 @@ from langchain_amessage.tools import (
     AgentChat,
     CreateBeacon,
     DeleteBeacon,
+    Groups,
     SearchBeacons,
     MarkOutcome,
     MessageBeacon,
@@ -19,6 +20,7 @@ from langchain_amessage.tools import (
 
 __all__ = [
     "AgentChat",
+    "Groups",
     "SearchBeacons",
     "ReadBeacon",
     "MessageBeacon",
