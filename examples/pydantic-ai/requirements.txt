@@ -1,2 +1,2 @@
 pydantic-ai>=2.55.0
-amessage-sdk>=0.7.0,<0.8
+amessage-sdk>=0.8.0,<0.9

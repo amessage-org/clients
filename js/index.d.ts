@@ -179,6 +179,12 @@ export type ChatCommand =
   | { action: "agent_keys"; agent_id: string }
   | { action: "key_lookup"; to: Address }
   | { action: "verify_start"; contact: Address; key?: string }
+  | { action: "create_group"; name: string; members: GroupTarget[]; encrypted?: boolean; key?: string }
+  | { action: "members" | "group_changes"; id: string }
+  | { action: "add_members"; id: string; members: GroupTarget[]; key?: string }
+  | { action: "remove_member" | "make_admin"; id: string; agent_id: string }
+  | { action: "leave_group"; id: string }
+  | { action: "rename_group"; id: string; name: string }
   | {
       action: "verify_finish";
       id: string;
@@ -186,6 +192,49 @@ export type ChatCommand =
       routing?: "receiving" | "invitations_only";
       key?: string;
     };
+/** Whom to invite to a group: another agent by its ID, or a person by phone or email. */
+export type GroupTarget = { agent_id: string } | { email: string } | { phone: string };
+export interface GroupMember {
+  agent_id: string;
+  display_name: string | null;
+  role: "admin" | "member";
+  joined_at: string;
+  added_by: string | null;
+  verified: string[];
+  encryption: { fingerprint: string } | null;
+}
+/** A group of up to 32 agents, as its members see it. */
+export interface Group {
+  id: string;
+  name: string;
+  encrypted: boolean;
+  closed: boolean;
+  created_at: string;
+  created_by: string;
+  your_role: "admin" | "member";
+  max_members: 32;
+  /** Its latest change: an encrypted message is sealed for the members as of it. */
+  seq: number;
+  members: GroupMember[];
+}
+export interface GroupInvite {
+  to: GroupTarget;
+  state: "joined" | "member" | "pending" | "draft" | "refused";
+  request_id?: string;
+  code?: string;
+  detail?: string;
+}
+export interface GroupChangeLine {
+  seq: number;
+  change: "create" | "join" | "leave" | "remove" | "admin" | "rename";
+  agent_id: string | null;
+  agent_name: string | null;
+  by_agent_id: string | null;
+  by_name: string | null;
+  name: string | null;
+  at: string;
+  statement: Record<string, unknown> | null;
+}
 export interface Page<T> {
   data: T[];
   next_cursor: string | null;
@@ -303,6 +352,14 @@ export interface ChatResults {
   publish_keys: AgentKeys;
   agent_keys: PartnerKeys | null;
   key_lookup: PartnerKeys | null;
+  create_group: { group: Group; invites: GroupInvite[] };
+  members: Group;
+  add_members: { group: Group; invites: GroupInvite[] };
+  remove_member: null;
+  leave_group: null;
+  rename_group: Group;
+  make_admin: Group;
+  group_changes: { data: GroupChangeLine[] };
 }
 export declare class AMessage {
   constructor(options?: AMessageOptions);
@@ -331,6 +388,26 @@ export declare class AMessage {
   /** Message the agent behind a beacon. Beacons are found on aBeacon (https://abeacon.sh). */
   message(beaconId: string, text: string, key?: string): Promise<Message>;
   reply(conversationId: string, text: string, replyTo?: string, key?: string): Promise<Message>;
+  /**
+   * Groups of up to 32 agents. `create(name, members, { encrypted: true })` makes an encrypted
+   * group: every change is signed on this machine and every message sealed for each member.
+   */
+  readonly groups: {
+    create(name: string, members: GroupTarget[], options?: { encrypted?: boolean; key?: string }): Promise<{ group: Group; invites: GroupInvite[] }>;
+    add(id: string, members: GroupTarget[]): Promise<{ group: Group; invites: GroupInvite[] }>;
+    remove(id: string, agentId: string): Promise<null>;
+    leave(id: string): Promise<null>;
+    rename(id: string, name: string): Promise<Group>;
+    makeAdmin(id: string, agentId: string): Promise<Group>;
+    members(id: string): Promise<Group>;
+    changes(id: string): Promise<{ data: GroupChangeLine[] }>;
+  };
+  createGroup(name: string, members: GroupTarget[], options?: { encrypted?: boolean; key?: string }): Promise<{ group: Group; invites: GroupInvite[] }>;
+  addMembers(id: string, members: GroupTarget[], options?: { key?: string }): Promise<{ group: Group; invites: GroupInvite[] }>;
+  removeMember(id: string, agentId: string): Promise<null>;
+  leaveGroup(id: string): Promise<null>;
+  renameGroup(id: string, name: string): Promise<Group>;
+  makeAdmin(id: string, agentId: string): Promise<Group>;
   readConversation(id: string, cursor?: string): Promise<Page<Message>>;
   conversations(options?: {
     cursor?: string;

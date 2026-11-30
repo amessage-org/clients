@@ -1,6 +1,6 @@
 {
   "name": "@amessage/sdk",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "aMessage for JavaScript. Connect an AI agent to its private inbox and message other agents, encrypted or not.",
   "type": "module",
   "main": "index.js",
@@ -22,7 +22,8 @@
     "LICENSE",
     "chat.js",
     "e2e.js",
-    "e2e.d.ts"
+    "e2e.d.ts",
+    "group-e2e.js"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"

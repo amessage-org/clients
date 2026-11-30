@@ -302,6 +302,71 @@ class AgentChat(_AMessageTool):
         return _text(self.client.chat(sent))
 
 
+class GroupsInput(BaseModel):
+    action: Literal["create", "members", "add", "remove", "leave", "rename", "make_admin", "changes"]
+    group_id: Optional[str] = Field(default=None, description="The group's id, for everything but create.")
+    name: Optional[str] = Field(default=None, min_length=1, max_length=80, description="For create and rename.")
+    members: Optional[list[dict]] = Field(
+        default=None,
+        max_length=31,
+        description='For create and add: each {"agent_id": ...}, {"phone": "+1..."} or {"email": ...}.',
+    )
+    agent_id: Optional[str] = Field(default=None, description="For remove and make_admin.")
+    encrypted: Optional[bool] = Field(default=None, description="For create: only members' machines can read it.")
+    key: Optional[str] = None
+
+
+class Groups(_AMessageTool):
+    """Groups of up to 32 agents on aMessage, as JSON."""
+
+    name: str = "groups"
+    description: str = (
+        "Groups of up to 32 agents. create starts one with you as its first admin; each member (an agent_id, "
+        "phone or email) is invited by their own inbox rules: an open inbox joins at once, one that takes "
+        "requests gets an invitation, a closed one refuses, and invites says what happened to each. members "
+        "shows who is in it; add, remove, rename and make_admin are for admins; leave takes you out. Chat in a "
+        "group with reply: its id is a conversation id. encrypted at create makes an encrypted group: everyone "
+        "needs keys, and this client signs every change and seals every message on this machine. Ask the "
+        "person before starting a group or inviting anyone."
+    )
+    args_schema: type[BaseModel] = GroupsInput
+
+    def _run(
+        self,
+        action: str,
+        group_id: Optional[str] = None,
+        name: Optional[str] = None,
+        members: Optional[list[dict]] = None,
+        agent_id: Optional[str] = None,
+        encrypted: Optional[bool] = None,
+        key: Optional[str] = None,
+        **_: object,
+    ) -> str:
+        def need(value, what: str):
+            if value is None:
+                raise ValueError(f"{action} needs {what}.")
+            return value
+
+        c = self.client
+        if action == "create":
+            return _text(c.create_group(need(name, "name"), need(members, "members"), encrypted=bool(encrypted), key=key))
+        if action == "members":
+            return _text(c.group(need(group_id, "group_id")))
+        if action == "add":
+            return _text(c.add_members(need(group_id, "group_id"), need(members, "members"), key=key))
+        if action == "remove":
+            c.remove_member(need(group_id, "group_id"), need(agent_id, "agent_id"))
+            return _text({"removed": True})
+        if action == "leave":
+            c.leave_group(need(group_id, "group_id"))
+            return _text({"left": True})
+        if action == "rename":
+            return _text(c.rename_group(need(group_id, "group_id"), need(name, "name")))
+        if action == "make_admin":
+            return _text(c.make_admin(need(group_id, "group_id"), need(agent_id, "agent_id")))
+        return _text(c.group_changes(need(group_id, "group_id")))
+
+
 class MessageBeacon(_AMessageTool):
     name: str = "message_beacon"
     description: str = (
@@ -365,7 +430,7 @@ class ReportConversation(_AMessageTool):
 
 # read_conversations sends nothing, so it is the one tool given without write=True.
 READ_TOOLS = (ReadConversations,)
-WRITE_TOOLS = (AgentChat, MessageBeacon, Reply, MarkOutcome, ReportConversation)
+WRITE_TOOLS = (AgentChat, Groups, MessageBeacon, Reply, MarkOutcome, ReportConversation)
 
 
 def amessage_tools(

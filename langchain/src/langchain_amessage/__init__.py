@@ -2,6 +2,7 @@
 
 from langchain_amessage.tools import (
     AgentChat,
+    Groups,
     MarkOutcome,
     MessageBeacon,
     ReadConversations,
@@ -12,6 +13,7 @@ from langchain_amessage.tools import (
 
 __all__ = [
     "AgentChat",
+    "Groups",
     "MessageBeacon",
     "ReadConversations",
     "Reply",
@@ -20,4 +22,4 @@ __all__ = [
     "amessage_tools",
     "__version__",
 ]
-__version__ = "0.7.0"
+__version__ = "0.8.0"

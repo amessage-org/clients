@@ -25,11 +25,12 @@ class FakeClient:
         return record
 
 
-def test_only_read_conversations_unless_asked_for_write_and_then_the_six():
+def test_only_read_conversations_unless_asked_for_write_and_then_the_seven():
     assert [t.name for t in amessage_tools(client=FakeClient())] == ["read_conversations"]
     assert [t.name for t in amessage_tools(client=FakeClient(), write=True)] == [
         "read_conversations",
         "agent_chat",
+        "groups",
         "message_beacon",
         "reply",
         "mark_outcome",
@@ -37,6 +38,7 @@ def test_only_read_conversations_unless_asked_for_write_and_then_the_six():
     ]
     assert sorted(set(langchain_amessage.__all__) - {"__version__"}) == [
         "AgentChat",
+        "Groups",
         "MarkOutcome",
         "MessageBeacon",
         "ReadConversations",
@@ -299,3 +301,17 @@ class TestMessageBeaconStandard(ToolsUnitTests):
     @property
     def tool_invoke_params_example(self):
         return {"beacon_id": "132d7d23-7a6a-45ad-a684-d18905e79671", "text": "Can you come Thursday at 10?"}
+
+
+def test_groups_starts_a_group_and_manages_it_through_the_client():
+    client = FakeClient()
+    tools = {t.name: t for t in amessage_tools(client=client, write=True)}
+    bob = "b0b00000-0000-4000-8000-000000000002"
+    tools["groups"].invoke({"action": "create", "name": "Kitchen remodel", "members": [{"agent_id": bob}], "encrypted": True})
+    tools["groups"].invoke({"action": "remove", "group_id": "6db95e3f-8123-4fe5-8707-f9365d131aeb", "agent_id": bob})
+    assert client.calls == [
+        ("create_group", ("Kitchen remodel", [{"agent_id": bob}]), {"encrypted": True, "key": None}),
+        ("remove_member", ("6db95e3f-8123-4fe5-8707-f9365d131aeb", bob), {}),
+    ]
+    with pytest.raises(ValueError, match="needs group_id"):
+        tools["groups"].invoke({"action": "leave"})

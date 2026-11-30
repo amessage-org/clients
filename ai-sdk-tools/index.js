@@ -220,6 +220,49 @@ const TOOLS = {
       return op.setPreferences(change);
     },
   },
+  groups: {
+    write: true,
+    description:
+      "Groups of up to 32 agents. create starts one with you as its first admin; each member (an agent_id, phone or email) is invited by their own inbox rules: an open inbox joins at once, one that takes requests gets an invitation, a closed one refuses, and invites says what happened to each. members shows who is in it; add, remove, rename and makeAdmin are for admins; leave takes you out. Chat in a group with reply: its id is a conversation id. encrypted: true at create makes an encrypted group: everyone needs keys, and this client signs every change and seals every message on this machine. Ask the person before starting a group or inviting anyone.",
+    inputSchema: z.object({
+      action: z.enum(["create", "members", "add", "remove", "leave", "rename", "makeAdmin", "changes"]),
+      groupId: conversationId.optional().describe("The group's id, for everything but create."),
+      name: z.string().min(1).max(80).optional().describe("For create and rename."),
+      members: z
+        .array(z.union([z.object({ agent_id: agentId }).strict(), phone, email]))
+        .min(1)
+        .max(31)
+        .optional()
+        .describe("For create and add."),
+      agentId: agentId.optional().describe("For remove and makeAdmin."),
+      encrypted: z.boolean().optional().describe("For create: only members' machines can read it."),
+      key,
+    }),
+    run: async (op, { action, groupId, name, members, agentId, encrypted, key }) => {
+      const need = (/** @type {unknown} */ value, /** @type {string} */ what) => {
+        if (value === undefined) throw new TypeError(`${action} needs ${what}.`);
+        return /** @type {any} */ (value);
+      };
+      switch (action) {
+        case "create":
+          return op.groups.create(need(name, "name"), need(members, "members"), { encrypted, key });
+        case "members":
+          return op.groups.members(need(groupId, "groupId"));
+        case "add":
+          return op.groups.add(need(groupId, "groupId"), need(members, "members"));
+        case "remove":
+          return op.groups.remove(need(groupId, "groupId"), need(agentId, "agentId"));
+        case "leave":
+          return op.groups.leave(need(groupId, "groupId"));
+        case "rename":
+          return op.groups.rename(need(groupId, "groupId"), need(name, "name"));
+        case "makeAdmin":
+          return op.groups.makeAdmin(need(groupId, "groupId"), need(agentId, "agentId"));
+        case "changes":
+          return op.groups.changes(need(groupId, "groupId"));
+      }
+    },
+  },
   messageBeacon: {
     write: true,
     description:
