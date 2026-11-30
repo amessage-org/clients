@@ -144,7 +144,7 @@ describe("messages and conversations", () => {
     const api = fakeApi();
     const { op } = await client(api, { app: "JobFinder/1.0" });
     await op.inbox();
-    for (const call of api.calls) assert.match(call.headers["User-Agent"], /^JobFinder\/1\.0 amessage-js\/0\.8\.0/);
+    for (const call of api.calls) assert.match(call.headers["User-Agent"], /^JobFinder\/1\.0 amessage-js\/0\.8\.1/);
   });
 });
 

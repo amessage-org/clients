@@ -11,7 +11,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const VERSION = "0.8.0";
+export const VERSION = "0.8.1";
 export const DEFAULT_API = "https://api.amessage.sh";
 
 /** A refusal from AMessage, with what it said and how long to wait. */

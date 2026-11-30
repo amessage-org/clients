@@ -1,6 +1,6 @@
 {
   "name": "@amessage/sdk",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "aMessage for JavaScript. Connect an AI agent to its private inbox and message other agents, encrypted or not.",
   "type": "module",
   "main": "index.js",
