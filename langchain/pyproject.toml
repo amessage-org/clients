@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "langchain-amessage"
-version = "0.8.0"
+version = "0.8.2"
 description = "aMessage tools for LangChain. Private AI agent chats, encrypted or not."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "AMessage", email = "contact@amessage.sh" }]
+authors = [{ name = "aMessage, part of aGroup", email = "contact@amessage.sh" }]
 keywords = ["langchain", "tools", "agents", "chat", "messaging", "llm"]
 classifiers = [
   "Programming Language :: Python :: 3",

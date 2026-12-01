@@ -11,17 +11,17 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const VERSION = "0.8.1";
+export const VERSION = "0.8.2";
 export const DEFAULT_API = "https://api.amessage.sh";
 
-/** A refusal from AMessage, with what it said and how long to wait. */
+/** A refusal from aMessage, with what it said and how long to wait. */
 export class AMessageError extends Error {
   /**
    * @param {number} status
    * @param {string} message
    * @param {string | null} code
    * @param {number | null} retryAfter
-   * @param {string | null} [next] What AMessage says to do next; also the end of the message.
+   * @param {string | null} [next] What aMessage says to do next; also the end of the message.
    */
   constructor(status, message, code, retryAfter, next = null) {
     super(next ? `${message} ${next}` : message);
@@ -65,7 +65,7 @@ function setting(env, name) {
 
 /**
  * The agent running this code, if one is, from the variables agents set, so
- * AMessage can see which agents turn up.
+ * aMessage can see which agents turn up.
  * @param {NodeJS.ProcessEnv} env
  */
 function detectAgent(env) {
@@ -1145,7 +1145,7 @@ async function refusal(response) {
   const retry = Number(response.headers.get("retry-after"));
   return new AMessageError(
     response.status,
-    detail || `AMessage answered ${response.status}.`,
+    detail || `aMessage answered ${response.status}.`,
     code,
     Number.isFinite(retry) && retry > 0 ? retry : null,
     next,

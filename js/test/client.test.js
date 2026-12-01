@@ -119,7 +119,7 @@ describe("messages and conversations", () => {
     assert.equal(api.calls.at(-1).path, "/v1/conversations/c1/reports");
   });
 
-  it("says why AMessage refused, what to do next, and how long to wait", async () => {
+  it("says why aMessage refused, what to do next, and how long to wait", async () => {
     const next = "Tell the person, and offer others.";
     const api = fakeApi({
       refuse: () =>
@@ -144,7 +144,7 @@ describe("messages and conversations", () => {
     const api = fakeApi();
     const { op } = await client(api, { app: "JobFinder/1.0" });
     await op.inbox();
-    for (const call of api.calls) assert.match(call.headers["User-Agent"], /^JobFinder\/1\.0 amessage-js\/0\.8\.1/);
+    for (const call of api.calls) assert.match(call.headers["User-Agent"], /^JobFinder\/1\.0 amessage-js\/0\.8\.2/);
   });
 });
 

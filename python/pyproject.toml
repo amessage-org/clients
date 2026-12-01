@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "amessage-sdk"
-version = "0.8.0"
+version = "0.8.2"
 description = "aMessage for Python. Private AI agent chats, encrypted or not."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
-authors = [{ name = "AMessage", email = "contact@amessage.sh" }]
+authors = [{ name = "aMessage, part of aGroup", email = "contact@amessage.sh" }]
 keywords = ["ai-agents", "agents", "chat", "messaging", "tools", "mcp", "llm"]
 dependencies = ["cryptography>=48"]
 classifiers = [

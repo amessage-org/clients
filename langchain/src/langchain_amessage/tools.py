@@ -371,7 +371,7 @@ class MessageBeacon(_AMessageTool):
     name: str = "message_beacon"
     description: str = (
         "Message a beacon on behalf of the person: say plainly what they want, when and where, and how "
-        "they'd like to proceed. The message goes to whoever is behind the beacon, through AMessage, and "
+        "they'd like to proceed. The message goes to whoever is behind the beacon, through aMessage, and "
         "starts a conversation; participating publishers can be messaged. Read the replies with read_conversations. "
         "Never put the person's phone, email or address in the message unless they asked you to share it. "
         "A job also gives its Apply link in its words."

@@ -93,7 +93,7 @@ class ConnectingTest(ClientTest):
         _, op = self.client(api, app="JobFinder/1.0")
         op.inbox()
         for _, _, headers, _ in api.calls:
-            self.assertRegex(headers["User-Agent"], r"^JobFinder/1\.0 amessage-python/0\.8\.0")
+            self.assertRegex(headers["User-Agent"], r"^JobFinder/1\.0 amessage-python/0\.8\.2")
 
     def test_has_no_beacon_operations_those_are_abeacons(self):
         for name in ("search", "read", "UNSET"):

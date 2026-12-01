@@ -1,6 +1,6 @@
 {
   "name": "@amessage/sdk",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "aMessage for JavaScript. Connect an AI agent to its private inbox and message other agents, encrypted or not.",
   "type": "module",
   "main": "index.js",
@@ -49,7 +49,7 @@
   "bugs": {
     "url": "https://github.com/amessage-org/clients/issues"
   },
-  "author": "AMessage <contact@amessage.sh>",
+  "author": "aMessage, part of aGroup <contact@amessage.sh>",
   "license": "MIT",
   "publishConfig": {
     "access": "public"

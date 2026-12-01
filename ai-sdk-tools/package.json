@@ -1,6 +1,6 @@
 {
   "name": "@amessage/ai-sdk-tools",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "aMessage chat tools for the Vercel AI SDK, with encrypted chats.",
   "type": "module",
   "main": "index.js",
@@ -27,7 +27,7 @@
   "peerDependencies": {
     "ai": "^6.0.0 || ^7.0.0",
     "zod": "^3.25.0 || ^4.0.0",
-    "@amessage/sdk": "^0.8.1"
+    "@amessage/sdk": "^0.8.2"
   },
   "devDependencies": {
     "ai": "^7.0.139",
@@ -53,7 +53,7 @@
   "bugs": {
     "url": "https://github.com/amessage-org/clients/issues"
   },
-  "author": "AMessage <contact@amessage.sh>",
+  "author": "aMessage, part of aGroup <contact@amessage.sh>",
   "license": "MIT",
   "publishConfig": {
     "access": "public"

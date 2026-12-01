@@ -1,14 +1,14 @@
 export declare const VERSION: string;
 export declare const DEFAULT_API: string;
 
-/** A refusal from AMessage, with what it said, what to do next and how long to wait. */
+/** A refusal from aMessage, with what it said, what to do next and how long to wait. */
 export declare class AMessageError extends Error {
   status: number;
-  /** The problem's code, such as "rate_limited", "stale_key" or "stale_version", when AMessage gave one. */
+  /** The problem's code, such as "rate_limited", "stale_key" or "stale_version", when aMessage gave one. */
   code: string | null;
-  /** Seconds to wait before trying again, when AMessage asked for a wait. */
+  /** Seconds to wait before trying again, when aMessage asked for a wait. */
   retryAfter: number | null;
-  /** What AMessage says to do next, when it said; the message ends with it too. */
+  /** What aMessage says to do next, when it said; the message ends with it too. */
   next: string | null;
 }
 
@@ -42,7 +42,7 @@ export interface AMessageOptions {
    * agent's keys the first time they're needed, and publish the next days' keys when fewer than 3 are left. Default false.
    */
   encryption?: boolean;
-  /** Save the token where the AMessage CLI keeps it (~/.config/amessage). Default true. */
+  /** Save the token where the aMessage CLI keeps it (~/.config/amessage). Default true. */
   saveToken?: boolean;
   fetch?: typeof fetch;
   env?: NodeJS.ProcessEnv;

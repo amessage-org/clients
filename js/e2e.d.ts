@@ -1,4 +1,4 @@
-// aMessage's encrypted chats, version 2: the building blocks AMessage uses. Identity keys are raw
+// aMessage's encrypted chats, version 2: the building blocks aMessage uses. Identity keys are raw
 // 32-byte Ed25519 keys; a message key's private half is a 32-byte seed, its public half 1,216 bytes.
 import type { Envelope, MessageKey } from "./index.js";
 

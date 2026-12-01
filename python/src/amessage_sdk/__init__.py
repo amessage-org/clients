@@ -30,7 +30,7 @@ from . import group_e2e
 
 __all__ = ["AMessage", "AMessageError", "EncryptionError", "VERSION", "DEFAULT_API", "e2e"]
 
-VERSION = "0.8.0"
+VERSION = "0.8.2"
 DEFAULT_API = "https://api.amessage.sh"
 OUTCOMES = ("accepted", "booked", "hired", "declined", "spam")
 
@@ -38,7 +38,7 @@ OUTCOMES = ("accepted", "booked", "hired", "declined", "spam")
 Send = Callable[[str, str, dict, Optional[bytes]], "tuple[int, dict, str]"]
 
 class AMessageError(Exception):
-    """A refusal from AMessage, with what it said and how long to wait."""
+    """A refusal from aMessage, with what it said and how long to wait."""
 
     def __init__(
         self,
@@ -48,7 +48,7 @@ class AMessageError(Exception):
         retry_after: int | None,
         next: str | None = None,
     ):
-        # What AMessage says to do next is kept, and ends the message an agent reads.
+        # What aMessage says to do next is kept, and ends the message an agent reads.
         super().__init__(f"{message} {next}" if next else message)
         self.status = status
         self.code = code
@@ -249,7 +249,7 @@ def _refusal(status: int, headers: dict, text: str) -> AMessageError:
         pass
     retry = {k.lower(): v for k, v in headers.items()}.get("retry-after")
     retry_after = int(retry) if retry and retry.isdigit() and int(retry) > 0 else None
-    return AMessageError(status, detail or f"AMessage answered {status}.", code, retry_after, next)
+    return AMessageError(status, detail or f"aMessage answered {status}.", code, retry_after, next)
 
 
 class AMessage:
