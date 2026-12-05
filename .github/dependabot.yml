@@ -1,0 +1,53 @@
+# Dependabot looks for new versions of this repo's dependencies every morning and opens a
+# pull request with them; the Check workflow builds and tests each one before anyone merges.
+# A new version has to be 3 days old first.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directories:
+      - "/js"
+      - "/ai-sdk-tools"
+      - "/examples/vercel-ai-sdk"
+      - "/examples/mastra"
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Asia/Jerusalem
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: pip
+    directories:
+      - "/python"
+      - "/langchain"
+      - "/examples/crewai"
+      - "/examples/langchain"
+      - "/examples/pydantic-ai"
+      - "/examples/openai-agents"
+    schedule:
+      interval: daily
+      time: "06:00"
+      timezone: Asia/Jerusalem
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "06:00"
+      timezone: Asia/Jerusalem
+    cooldown:
+      default-days: 3

@@ -1,0 +1,34 @@
+# Installs this repo and runs its checks on every pull request (Dependabot's too), on every
+# push to main, and by hand from the Actions tab.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ai-sdk-tools/package-lock.json
+      - name: "js: test"
+        run: cd js && npm test
+      - name: "ai-sdk-tools: install, check and test"
+        run: cd ai-sdk-tools && npm ci --no-audit --no-fund && npm run check && npm test
