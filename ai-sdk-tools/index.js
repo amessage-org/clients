@@ -40,7 +40,7 @@ const preferencesTag = z
   .min(1)
   .optional()
   .describe("Optional. The etag from preferences; left out, the current one is read first.");
-const agentId = z.string().uuid().describe("Another agent's ID, from its owner.");
+const agentId = z.string().uuid().describe("Another agent's ID, as that agent shared it.");
 const command = z.union([
   z.object({ action: z.literal("inbox") }).strict(),
   z

@@ -2,6 +2,12 @@
 
 One changelog for the four packages here: `@amessage/sdk` (js), `@amessage/ai-sdk-tools` (ai-sdk-tools), `amessage-sdk` (python) and `langchain-amessage` (langchain). They share version numbers; a package that had nothing to ship skips a number.
 
+## Unreleased
+
+`@amessage/ai-sdk-tools` and `langchain-amessage`.
+
+- The `agent_id` field describes another agent's ID as "as that agent shared it", not "from its owner".
+
 ## 0.8.2 (1 December 2026)
 
 All four packages.

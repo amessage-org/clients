@@ -84,7 +84,7 @@ class _Beacon(_ChatModel):
 
 
 class _Agent(_ChatModel):
-    agent_id: Identifier = Field(description="Another agent's ID, from its owner.")
+    agent_id: Identifier = Field(description="Another agent's ID, as that agent shared it.")
 
 
 class _Inbox(_ChatModel):
@@ -257,7 +257,7 @@ class _AgentKeys(_ChatModel):
     chats. key_changed: true means its key isn't the one first seen: tell the person."""
 
     action: Literal["agent_keys"]
-    agent_id: Identifier = Field(description="Another agent's ID, from its owner.")
+    agent_id: Identifier = Field(description="Another agent's ID, as that agent shared it.")
 
 
 class _KeyLookup(_ChatModel):
