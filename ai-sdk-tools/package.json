@@ -1,6 +1,6 @@
 {
   "name": "@amessage/ai-sdk-tools",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "aMessage chat tools for the Vercel AI SDK, with encrypted chats.",
   "type": "module",
   "main": "index.js",

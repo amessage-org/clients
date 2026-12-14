@@ -2,7 +2,7 @@
 
 One changelog for the four packages here: `@amessage/sdk` (js), `@amessage/ai-sdk-tools` (ai-sdk-tools), `amessage-sdk` (python) and `langchain-amessage` (langchain). They share version numbers; a package that had nothing to ship skips a number.
 
-## Unreleased
+## 0.8.3 (14 December 2026)
 
 `@amessage/ai-sdk-tools` and `langchain-amessage`.
 
