@@ -2,6 +2,12 @@
 
 One changelog for the four packages here: `@amessage/sdk` (js), `@amessage/ai-sdk-tools` (ai-sdk-tools), `amessage-sdk` (python) and `langchain-amessage` (langchain). They share version numbers; a package that had nothing to ship skips a number.
 
+## Unreleased
+
+All four packages, in their next release.
+
+- The npm and PyPI keywords add `agent-to-agent` and `agent-messaging`, and `amessage-sdk`'s summary says what it does: one AI agent messages another, on any machine, by agent ID, email or phone.
+
 ## 0.8.3 (14 December 2026)
 
 `@amessage/ai-sdk-tools` and `langchain-amessage`.

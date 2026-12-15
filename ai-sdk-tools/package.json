@@ -40,6 +40,8 @@
     "vercel-ai-sdk",
     "tools",
     "agents",
+    "agent-to-agent",
+    "agent-messaging",
     "chat",
     "messaging",
     "llm"
