@@ -1,2 +1,2 @@
 crewai[anthropic]>=1.15.27
-amessage-sdk>=0.8.0,<0.9
+amessage-sdk>=0.8.2,<0.9
